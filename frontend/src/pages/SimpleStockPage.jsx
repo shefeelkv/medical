@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, AlertTriangle, Clock, Search, PackagePlus } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, Modal, SkeletonRows } from '../components/UI';
@@ -8,21 +9,21 @@ import { Badge, Modal, SkeletonRows } from '../components/UI';
 export default function SimpleStockPage() {
   const { notify } = useToast();
   const [tab, setTab] = useState('stock'); // stock | batches | purchases | summary
-  const [dateSummary, setDateSummary] = useState(null);
+  const [dateSummary, setDateSummary] = useState(() => readCache('stock_date_summary'));
   const [sumStart, setSumStart] = useState(() => {
     const d = new Date();
     d.setDate(1);
     return d.toISOString().slice(0, 10);
   });
   const [sumEnd, setSumEnd] = useState(todayISO());
-  const [summary, setSummary] = useState(null);
-  const [batches, setBatches] = useState([]);
+  const [summary, setSummary] = useState(() => readCache('stock_summary'));
+  const [batches, setBatches] = useState(() => readCache('stock_batches') || []);
   const [ownershipFilter, setOwnershipFilter] = useState('');
-  const [wholesale, setWholesale] = useState([]);
-  const [consignments, setConsignments] = useState([]);
-  const [suppliers, setSuppliers] = useState([]);
+  const [wholesale, setWholesale] = useState(() => readCache('stock_wholesale') || []);
+  const [consignments, setConsignments] = useState(() => readCache('stock_consignments') || []);
+  const [suppliers, setSuppliers] = useState(() => readCache('stock_suppliers') || []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !readCache('stock_summary'));
 
   // Quick Add Stock modal
   const [addProd, setAddProd] = useState(null);
@@ -44,8 +45,22 @@ export default function SimpleStockPage() {
     product: '', batch_number: '', expiry_date: '', received_qty: '10', unit_cost: '',
   });
 
+  const loadBatches = async (filter = ownershipFilter) => {
+    const bParams = filter ? `&ownership_type=${filter}` : '';
+    const bRes = await api.get(`/inventory/batches/?page_size=200&in_stock=1${bParams}`);
+    const list = bRes.data.results || bRes.data;
+    setBatches(list);
+    if (!filter) writeCache('stock_batches', list);
+  };
+
+  const loadDateSummary = async (start = sumStart, end = sumEnd) => {
+    const dsRes = await api.get(`/inventory/batches/date_summary/?start_date=${start}&end_date=${end}`);
+    setDateSummary(dsRes.data);
+    writeCache('stock_date_summary', dsRes.data);
+  };
+
   const load = async () => {
-    setLoading(true);
+    if (!summary) setLoading(true);
     try {
       const bParams = ownershipFilter ? `&ownership_type=${ownershipFilter}` : '';
       const [sumRes, bRes, wRes, cRes, sRes, dsRes] = await Promise.all([
@@ -56,20 +71,49 @@ export default function SimpleStockPage() {
         api.get('/purchases/suppliers/?page_size=100'),
         api.get(`/inventory/batches/date_summary/?start_date=${sumStart}&end_date=${sumEnd}`),
       ]);
+      const bList = bRes.data.results || bRes.data;
+      const wList = wRes.data.results || wRes.data;
+      const cList = cRes.data.results || cRes.data;
+      const sList = sRes.data.results || sRes.data;
       setSummary(sumRes.data);
-      setBatches(bRes.data.results || bRes.data);
-      setWholesale(wRes.data.results || wRes.data);
-      setConsignments(cRes.data.results || cRes.data);
-      setSuppliers(sRes.data.results || sRes.data);
+      setBatches(bList);
+      setWholesale(wList);
+      setConsignments(cList);
+      setSuppliers(sList);
       setDateSummary(dsRes.data);
+      writeCache('stock_summary', sumRes.data);
+      if (!ownershipFilter) writeCache('stock_batches', bList);
+      writeCache('stock_wholesale', wList);
+      writeCache('stock_consignments', cList);
+      writeCache('stock_suppliers', sList);
+      writeCache('stock_date_summary', dsRes.data);
     } finally {
       setLoading(false);
     }
   };
 
+  const filterMountedRef = useRef(false);
+  const dateMountedRef = useRef(false);
+
   useEffect(() => {
     load();
-  }, [ownershipFilter, sumStart, sumEnd]);
+  }, []);
+
+  useEffect(() => {
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true;
+      return;
+    }
+    loadBatches(ownershipFilter).catch(() => {});
+  }, [ownershipFilter]);
+
+  useEffect(() => {
+    if (!dateMountedRef.current) {
+      dateMountedRef.current = true;
+      return;
+    }
+    loadDateSummary(sumStart, sumEnd).catch(() => {});
+  }, [sumStart, sumEnd]);
 
   const products = (summary?.products || []).filter((p) => {
     if (!search.trim()) return true;

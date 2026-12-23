@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Search, Tag } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency } from '../lib/format';
 import { Badge, Modal, PageHeader } from '../components/UI';
 
 export default function ProductsPage() {
   const { notify } = useToast();
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [shops, setShops] = useState([]);
+  const [products, setProducts] = useState(() => readCache('products_list') || []);
+  const [categories, setCategories] = useState(() => readCache('product_categories') || []);
+  const [shops, setShops] = useState(() => readCache('shops_list') || []);
   const [search, setSearch] = useState('');
   const [showProdModal, setShowProdModal] = useState(false);
   const [showPriceModal, setShowPriceModal] = useState(false);
@@ -24,15 +25,28 @@ export default function ProductsPage() {
     const params = new URLSearchParams({ page_size: '100' });
     if (search) params.set('search', search);
     const { data } = await api.get(`/products/?${params.toString()}`);
-    setProducts(data.results || data);
+    const list = data.results || data;
+    setProducts(list);
+    if (!search) writeCache('products_list', list);
   };
 
   useEffect(() => {
-    api.get('/products/categories/').then((r) => setCategories(r.data));
-    api.get('/shops/?page_size=200').then((r) => setShops(r.data.results || r.data));
+    api.get('/products/categories/').then((r) => {
+      setCategories(r.data);
+      writeCache('product_categories', r.data);
+    });
+    api.get('/shops/?page_size=200').then((r) => {
+      const list = r.data.results || r.data;
+      setShops(list);
+      writeCache('shops_list', list);
+    });
   }, []);
 
   useEffect(() => {
+    if (!search) {
+      load();
+      return undefined;
+    }
     const t = setTimeout(load, 200);
     return () => clearTimeout(t);
   }, [search]);

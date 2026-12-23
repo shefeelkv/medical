@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, CheckCircle2, AlertCircle, MapPin, Play, Check } from 'lucide-react';
 import { api } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { SkeletonRows } from '../components/UI';
 
 function money(val) {
@@ -16,9 +17,9 @@ function money(val) {
 }
 
 export default function TodayPage() {
-  const [summary, setSummary] = useState(null);
-  const [stockInfo, setStockInfo] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [summary, setSummary] = useState(() => readCache('today_summary'));
+  const [stockInfo, setStockInfo] = useState(() => readCache('stock_summary'));
+  const [loading, setLoading] = useState(() => !readCache('today_summary'));
 
   useEffect(() => {
     Promise.all([
@@ -28,6 +29,8 @@ export default function TodayPage() {
       .then(([sRes, stRes]) => {
         setSummary(sRes.data);
         setStockInfo(stRes.data);
+        writeCache('today_summary', sRes.data);
+        writeCache('stock_summary', stRes.data);
       })
       .finally(() => setLoading(false));
   }, []);

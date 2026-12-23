@@ -38,23 +38,32 @@ class ProductSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at',
         ]
 
+    def _stock_totals(self, obj):
+        cache = getattr(obj, '_prefetched_stock_totals', None)
+        if cache is None:
+            owned = 0
+            cons = 0
+            for b in obj.stock_batches.all():
+                qty = b.quantity_available or 0
+                if b.ownership_type == 'OWNED':
+                    owned += qty
+                elif b.ownership_type == 'CONSIGNMENT':
+                    cons += qty
+            cache = (owned + cons, owned, cons)
+            obj._prefetched_stock_totals = cache
+        return cache
+
     def get_available_stock(self, obj):
-        return obj.stock_batches.aggregate(total=Sum('quantity_available'))['total'] or 0
+        return self._stock_totals(obj)[0]
 
     def get_owned_stock(self, obj):
-        return (
-            obj.stock_batches.filter(ownership_type='OWNED').aggregate(total=Sum('quantity_available'))['total'] or 0
-        )
+        return self._stock_totals(obj)[1]
 
     def get_consignment_stock(self, obj):
-        return (
-            obj.stock_batches.filter(ownership_type='CONSIGNMENT').aggregate(total=Sum('quantity_available'))['total']
-            or 0
-        )
+        return self._stock_totals(obj)[2]
 
     def get_is_low_stock(self, obj):
-        avail = self.get_available_stock(obj)
-        return avail <= obj.min_stock_level
+        return self._stock_totals(obj)[0] <= obj.min_stock_level
 
 
 class ShopProductPriceSerializer(serializers.ModelSerializer):
@@ -180,7 +189,7 @@ class ProductViewSet(viewsets.ModelViewSet):
                         'default_selling_price': float(p.default_selling_price),
                         'base_unit': p.base_unit,
                         'box_conversion_qty': p.box_conversion_qty,
-                        'available_stock': p.stock_batches.aggregate(total=Sum('quantity_available'))['total'] or 0,
+                        'available_stock': sum((b.quantity_available or 0) for b in p.stock_batches.all()),
                     }
                     for p in products
                 ],

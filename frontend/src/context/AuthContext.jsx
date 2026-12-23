@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { clearCache } from '../lib/swrCache';
 
 const AuthContext = createContext(null);
 
@@ -11,7 +12,11 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    const hasToken = Boolean(localStorage.getItem('access_token'));
+    const hasCachedUser = Boolean(localStorage.getItem('user'));
+    return hasToken && !hasCachedUser;
+  });
 
   useEffect(() => {
     const token = localStorage.getItem('access_token');
@@ -25,13 +30,14 @@ export function AuthProvider({ children }) {
         setUser(data);
         localStorage.setItem('user', JSON.stringify(data));
       })
-      .catch(() => {
-        // Keep cached user if offline
-        if (navigator.onLine) {
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
           setUser(null);
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
           localStorage.removeItem('user');
+          clearCache();
         }
       })
       .finally(() => setLoading(false));
@@ -56,6 +62,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');
+    clearCache();
     setUser(null);
   };
 

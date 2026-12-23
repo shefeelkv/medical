@@ -2,26 +2,40 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { formatCurrency } from '../lib/format';
 import { SkeletonRows } from '../components/UI';
 
 export default function SimpleShopsPage() {
-  const [shops, setShops] = useState([]);
+  const [shops, setShops] = useState(() => readCache('shops_list') || []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !readCache('shops_list'));
 
   useEffect(() => {
-    const t = setTimeout(async () => {
-      setLoading(true);
+    let active = true;
+    const fetchShops = async () => {
       try {
         const q = search ? `&search=${encodeURIComponent(search)}` : '';
         const { data } = await api.get(`/shops/?page_size=200${q}`);
-        setShops(data.results || data);
+        if (!active) return;
+        const list = data.results || data;
+        setShops(list);
+        if (!search) writeCache('shops_list', list);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
-    }, 180);
-    return () => clearTimeout(t);
+    };
+    if (!search) {
+      fetchShops();
+      return () => {
+        active = false;
+      };
+    }
+    const t = setTimeout(fetchShops, 180);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [search]);
 
   return (

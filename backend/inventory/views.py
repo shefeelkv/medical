@@ -175,15 +175,23 @@ class StockBatchViewSet(viewsets.ReadOnlyModelViewSet):
 
         low_stock = []
         product_rows = []
-        near_expiry = StockBatch.objects.filter(
+        near_expiry_qs = StockBatch.objects.filter(
             quantity_available__gt=0, expiry_date__isnull=False, expiry_date__lte=cutoff
-        ).select_related('product').order_by('expiry_date')[:30]
+        ).select_related('product', 'supplier').order_by('expiry_date')
+        near_expiry_count = near_expiry_qs.count()
+        near_expiry = list(near_expiry_qs[:30])
         total_owned_units = 0
         total_consignment_units = 0
         total_pending_units = 0
         for p in products:
-            owned = p.stock_batches.filter(ownership_type='OWNED').aggregate(t=Sum('quantity_available'))['t'] or 0
-            cons = p.stock_batches.filter(ownership_type='CONSIGNMENT').aggregate(t=Sum('quantity_available'))['t'] or 0
+            owned = 0
+            cons = 0
+            for b in p.stock_batches.all():
+                qty = b.quantity_available or 0
+                if b.ownership_type == 'OWNED':
+                    owned += qty
+                elif b.ownership_type == 'CONSIGNMENT':
+                    cons += qty
             pend = pending_map.get(p.id, 0)
             total_owned_units += owned
             total_consignment_units += cons
@@ -225,7 +233,7 @@ class StockBatchViewSet(viewsets.ReadOnlyModelViewSet):
                 'total_pending_units': total_pending_units,
                 'low_stock_count': len(low_stock),
                 'low_stock_products': low_stock[:20],
-                'near_expiry_count': near_expiry.count(),
+                'near_expiry_count': near_expiry_count,
                 'near_expiry_batches': StockBatchSerializer(near_expiry, many=True).data,
                 'products': product_rows,
             }

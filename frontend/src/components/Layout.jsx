@@ -21,7 +21,7 @@ export default function Layout() {
   const [queueCount, setQueueCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
 
-  const syncOffline = async () => {
+  const syncOffline = async (force = false) => {
     if (!navigator.onLine) return;
     setSyncing(true);
     try {
@@ -41,15 +41,19 @@ export default function Layout() {
         if (synced > 0) notify(`Synced ${synced} offline order(s)`);
         if (conflicts > 0) notify(`${conflicts} order(s) need review`, 'error');
       }
-      const [sRes, pRes, rRes] = await Promise.all([
-        api.get('/shops/sync_snapshot/'),
-        api.get('/products/sync_snapshot/'),
-        api.get('/routes/?page_size=100'),
-      ]);
-      await saveCache('shops', sRes.data);
-      await saveCache('products', pRes.data.products || []);
-      await saveCache('shop_prices', pRes.data.shop_prices || {});
-      await saveCache('routes', rRes.data.results || rRes.data);
+      const lastSync = Number(localStorage.getItem('last_snapshot_sync_at') || 0);
+      if (force || queued.length > 0 || Date.now() - lastSync > 120000) {
+        const [sRes, pRes, rRes] = await Promise.all([
+          api.get('/shops/sync_snapshot/'),
+          api.get('/products/sync_snapshot/'),
+          api.get('/routes/?page_size=100'),
+        ]);
+        await saveCache('shops', sRes.data);
+        await saveCache('products', pRes.data.products || []);
+        await saveCache('shop_prices', pRes.data.shop_prices || {});
+        await saveCache('routes', rRes.data.results || rRes.data);
+        localStorage.setItem('last_snapshot_sync_at', String(Date.now()));
+      }
       const remaining = await getQueuedOrders();
       setQueueCount(remaining.length);
     } catch {
@@ -61,18 +65,19 @@ export default function Layout() {
 
   useEffect(() => {
     getQueuedOrders().then((q) => setQueueCount(q.length)).catch(() => {});
-    syncOffline();
+    const deferTimer = setTimeout(() => syncOffline(false), 1500);
     const onOnline = () => {
       setOnline(true);
-      syncOffline();
+      syncOffline(true);
     };
     const onOffline = () => setOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     const interval = setInterval(() => {
       getQueuedOrders().then((q) => setQueueCount(q.length)).catch(() => {});
-    }, 5000);
+    }, 15000);
     return () => {
+      clearTimeout(deferTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       clearInterval(interval);

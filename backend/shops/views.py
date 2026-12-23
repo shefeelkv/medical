@@ -1,6 +1,8 @@
 from datetime import timedelta
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import DecimalField, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -38,6 +40,20 @@ def _compute_due_info(shop: Shop):
     return next_due, max(0, days_overdue), today >= next_due
 
 
+def _annotate_balances(qs):
+    zero = Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2))
+    return qs.annotate(
+        _total_debit=Coalesce(Sum('ledger_entries__debit'), zero),
+        _total_credit=Coalesce(Sum('ledger_entries__credit'), zero),
+    )
+
+
+def _balance_of(shop: Shop) -> Decimal:
+    if hasattr(shop, '_total_debit') and hasattr(shop, '_total_credit'):
+        return (shop._total_debit or Decimal('0.00')) - (shop._total_credit or Decimal('0.00'))
+    return shop.get_outstanding_balance()
+
+
 class ShopSerializer(serializers.ModelSerializer):
     route_name = serializers.CharField(source='route.name', read_only=True, default='')
     outstanding_balance = serializers.SerializerMethodField()
@@ -57,7 +73,7 @@ class ShopSerializer(serializers.ModelSerializer):
         read_only_fields = ['last_visit_date', 'last_order_date', 'created_at', 'updated_at']
 
     def get_outstanding_balance(self, obj):
-        return float(obj.get_outstanding_balance())
+        return float(_balance_of(obj))
 
     def get_next_due_date(self, obj):
         next_due, _, _ = _compute_due_info(obj)
@@ -80,7 +96,7 @@ class ShopSerializer(serializers.ModelSerializer):
 
 
 class ShopViewSet(viewsets.ModelViewSet):
-    queryset = Shop.objects.select_related('route').all()
+    queryset = _annotate_balances(Shop.objects.select_related('route').all())
     serializer_class = ShopSerializer
     permission_classes = [IsSalesWriteOrReadOnly]
     search_fields = ['name', 'place', 'phone', 'alt_phone', 'owner_name']
@@ -292,7 +308,7 @@ class ShopViewSet(viewsets.ModelViewSet):
     def due_today(self, request):
         """Shops in route order with visited progress and overdue status."""
         today = timezone.localdate()
-        shops = Shop.objects.filter(is_active=True).select_related('route')
+        shops = _annotate_balances(Shop.objects.filter(is_active=True).select_related('route'))
         seq_map = {
             (rs.route_id, rs.shop_id): rs.visit_sequence
             for rs in RouteShop.objects.all()
@@ -303,7 +319,7 @@ class ShopViewSet(viewsets.ModelViewSet):
         total_balance = Decimal('0.00')
         for s in shops:
             next_due, days_overdue, is_due = _compute_due_info(s)
-            bal = s.get_outstanding_balance()
+            bal = _balance_of(s)
             visited_today = s.last_visit_date == today
             if visited_today:
                 visited_count += 1
@@ -674,7 +690,7 @@ class ShopViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def sync_snapshot(self, request):
         """Lightweight snapshot for offline IndexedDB caching."""
-        shops = Shop.objects.filter(is_active=True).select_related('route')
+        shops = _annotate_balances(Shop.objects.filter(is_active=True).select_related('route'))
         return Response(
             [
                 {
@@ -685,7 +701,7 @@ class ShopViewSet(viewsets.ModelViewSet):
                     'owner_name': s.owner_name,
                     'route': s.route_id,
                     'route_name': s.route.name if s.route else '',
-                    'outstanding_balance': float(s.get_outstanding_balance()),
+                    'outstanding_balance': float(_balance_of(s)),
                     'last_visit_date': s.last_visit_date.isoformat() if s.last_visit_date else None,
                     'last_order_date': s.last_order_date.isoformat() if s.last_order_date else None,
                 }

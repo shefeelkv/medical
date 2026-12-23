@@ -107,18 +107,28 @@ export default function SimpleShopScreen() {
   const [historyItems, setHistoryItems] = useState([]);
 
   const load = async () => {
+    // Hydrate immediately from offline IndexedDB cache so opening a shop feels instant
+    const [cShops, cProducts, cPrices] = await Promise.all([
+      getCache('shops').catch(() => null),
+      getCache('products').catch(() => null),
+      getCache('shop_prices').catch(() => null),
+    ]);
+    const found = (cShops || []).find((s) => String(s.id) === String(id));
+    if (found) setShop(found);
+    if (cProducts?.length) setProducts(cProducts);
+    if (cPrices) setShopPriceMap(cPrices[String(id)] || cPrices[Number(id)] || {});
+
     if (navigator.onLine) {
       try {
-        const [sRes, pRes, snapRes, dueRes] = await Promise.all([
+        const [sRes, snapRes, dueRes] = await Promise.all([
           api.get(`/shops/${id}/`),
-          api.get('/products/?page_size=200'),
           api.get('/products/sync_snapshot/'),
           api.get('/shops/due_today/?view=summary'),
         ]);
         setShop(sRes.data);
         setRemDays(String(sRes.data.reminder_days || 26));
         setRemDate(sRes.data.next_visit_date || '');
-        setProducts((pRes.data.results || pRes.data).filter((p) => p.is_active));
+        setProducts(snapRes.data.products || []);
         setShopPriceMap(
           snapRes.data.shop_prices?.[String(id)] || snapRes.data.shop_prices?.[Number(id)] || {}
         );
@@ -126,20 +136,10 @@ export default function SimpleShopScreen() {
           (s) => !s.visited_today && String(s.id) !== String(id)
         );
         setNextShop(upcoming || null);
-        return;
       } catch {
-        // fallback to IndexedDB cache
+        // keep cached data if refresh fails
       }
     }
-    const [cShops, cProducts, cPrices] = await Promise.all([
-      getCache('shops'),
-      getCache('products'),
-      getCache('shop_prices'),
-    ]);
-    const found = (cShops || []).find((s) => String(s.id) === String(id));
-    if (found) setShop(found);
-    if (cProducts) setProducts(cProducts);
-    if (cPrices) setShopPriceMap(cPrices[String(id)] || cPrices[Number(id)] || {});
   };
 
   useEffect(() => {
