@@ -20,6 +20,7 @@ jobs:
 
     steps:
       - name: Verify confirmation phrase
+        working-directory: .
         run: |
           if [ "${{ inputs.confirm }}" != "CLEAR_TEST_DATA" ]; then
             echo "::error::Confirmation must be exactly CLEAR_TEST_DATA."
