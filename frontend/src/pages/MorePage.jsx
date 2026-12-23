@@ -17,8 +17,10 @@ import {
   Pencil,
   Bell,
   ChevronRight,
+  Trash2,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { clearCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { todayISO } from '../lib/format';
@@ -94,6 +96,26 @@ export default function MorePage() {
         notify('Shop added');
       }
       setShowShopModal(false);
+      clearCache('shops_list');
+      clearCache('today_summary');
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const deleteShop = async (shop) => {
+    const ok = window.confirm(
+      `Delete "${shop.name}"?\n\nIf this shop has past orders/payments/ledger history, it will be deactivated safely instead of removed.`
+    );
+    if (!ok) return;
+    try {
+      const { data } = await api.delete(`/shops/${shop.id}/`);
+      notify(data?.detail || `${shop.name} deleted.`);
+      setShowShopModal(false);
+      setEditingShop(null);
+      clearCache('shops_list');
+      clearCache('today_summary');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -229,7 +251,14 @@ export default function MorePage() {
               className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-slate-50"
             >
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {s.name}{' '}
+                  {s.is_active === false && (
+                    <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      Inactive
+                    </span>
+                  )}
+                </p>
                 <p className="text-xs text-slate-500">{s.place} · Every {s.reminder_days || 26} days</p>
               </div>
               <Pencil className="h-4 w-4 shrink-0 text-slate-400" />
@@ -288,6 +317,15 @@ export default function MorePage() {
             <input type="number" min="1" className="input py-2.5 text-base" value={shopForm.reminder_days} onChange={(e) => setShopForm({ ...shopForm, reminder_days: e.target.value })} />
           </div>
           <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Shop</button>
+          {editingShop && isAdmin && editingShop.is_active !== false && (
+            <button
+              type="button"
+              onClick={() => deleteShop(editingShop)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-3 text-sm font-bold text-rose-700 hover:bg-rose-100"
+            >
+              <Trash2 className="h-4 w-4" /> Delete Shop
+            </button>
+          )}
         </form>
       </Modal>
 

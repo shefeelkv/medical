@@ -16,7 +16,7 @@ export default function SimpleShopsPage() {
     const fetchShops = async () => {
       try {
         const q = search ? `&search=${encodeURIComponent(search)}` : '';
-        const { data } = await api.get(`/shops/?page_size=200${q}`);
+        const { data } = await api.get(`/shops/?page_size=200&is_active=true${q}`);
         if (!active) return;
         const list = data.results || data;
         setShops(list);

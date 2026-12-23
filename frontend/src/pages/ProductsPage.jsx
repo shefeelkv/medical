@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, Tag } from 'lucide-react';
+import { Plus, Search, Tag, Trash2 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
-import { readCache, writeCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency } from '../lib/format';
 import { Badge, Modal, PageHeader } from '../components/UI';
 
 export default function ProductsPage() {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('ADMIN');
   const { notify } = useToast();
   const [products, setProducts] = useState(() => readCache('products_list') || []);
   const [categories, setCategories] = useState(() => readCache('product_categories') || []);
@@ -66,6 +69,26 @@ export default function ProductsPage() {
       notify('Product added');
       setShowProdModal(false);
       setProdForm({ name: '', sku: '', category: '', description: '', default_selling_price: '', purchase_price: '', base_unit: 'piece', box_conversion_qty: '1', min_stock_level: '10', hsn_code: '', gst_rate: '0' });
+      clearCache('products_list');
+      clearCache('stock_summary');
+      clearCache('today_summary');
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleDeleteProduct = async (product) => {
+    const ok = window.confirm(
+      `Delete "${product.name}"?\n\nIf this product has past stock/order history, it will be deactivated safely instead of removed.`
+    );
+    if (!ok) return;
+    try {
+      const { data } = await api.delete(`/products/${product.id}/`);
+      notify(data?.detail || `${product.name} deleted.`);
+      clearCache('products_list');
+      clearCache('stock_summary');
+      clearCache('today_summary');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -125,11 +148,12 @@ export default function ProductsPage() {
                 <th className="px-4 py-3 text-right">Default Price</th>
                 <th className="px-4 py-3 text-right">Owned / Cons.</th>
                 <th className="px-4 py-3">Status</th>
+                {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {products.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50/60">
+                <tr key={p.id} className={`hover:bg-slate-50/60 ${!p.is_active ? 'opacity-60' : ''}`}>
                   <td className="px-4 py-3">
                     <p className="font-semibold text-slate-900">{p.name}</p>
                     <p className="text-xs text-slate-500">{p.sku}</p>
@@ -142,12 +166,29 @@ export default function ProductsPage() {
                     <span className="text-brand-700">{p.owned_stock}</span> / <span className="text-purple-700">{p.consignment_stock}</span>
                   </td>
                   <td className="px-4 py-3">
-                    {p.is_low_stock ? (
+                    {!p.is_active ? (
+                      <Badge label="INACTIVE" variant="CANCELLED" />
+                    ) : p.is_low_stock ? (
                       <Badge label="LOW STOCK" variant="PENDING_DELIVERY" />
                     ) : (
                       <Badge label="IN STOCK" variant="DELIVERED" />
                     )}
                   </td>
+                  {isAdmin && (
+                    <td className="px-4 py-3 text-right">
+                      {p.is_active && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(p)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                          title={`Delete ${p.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Delete
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

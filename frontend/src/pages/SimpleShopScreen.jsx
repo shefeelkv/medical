@@ -12,9 +12,12 @@ import {
   MessageCircle,
   MoreVertical,
   ArrowRight,
+  Trash2,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { getCache, queueOfflineOrder } from '../lib/offlineDb';
+import { clearCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate, todayISO } from '../lib/format';
 import { Modal, SkeletonRows } from '../components/UI';
@@ -73,6 +76,8 @@ function buildShareText(bill) {
 export default function SimpleShopScreen() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('ADMIN');
   const { notify } = useToast();
 
   const [step, setStep] = useState(1); // 1 Order | 2 Delivery & Payment | 3 Bill
@@ -836,6 +841,30 @@ export default function SimpleShopScreen() {
                 ))}
               </select>
             </div>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={async () => {
+                setShowMoreMenu(false);
+                const ok = window.confirm(
+                  `Delete "${shop.name}"?\n\nIf this shop has past orders/payments/ledger history, it will be deactivated safely instead of removed.`
+                );
+                if (!ok) return;
+                try {
+                  const { data } = await api.delete(`/shops/${shop.id}/`);
+                  notify(data?.detail || `${shop.name} deleted.`);
+                  clearCache('shops_list');
+                  clearCache('today_summary');
+                  navigate('/shops');
+                } catch (err) {
+                  notify(extractErrorMessage(err), 'error');
+                }
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-3 text-sm font-bold text-rose-700 hover:bg-rose-100"
+            >
+              <Trash2 className="h-4 w-4" /> Delete Shop
+            </button>
           )}
         </div>
       </Modal>
