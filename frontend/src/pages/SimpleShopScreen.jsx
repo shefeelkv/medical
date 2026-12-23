@@ -1,0 +1,1073 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Plus,
+  Minus,
+  Phone,
+  Search,
+  Delete,
+  CheckCircle2,
+  Download,
+  MessageCircle,
+  MoreVertical,
+  ArrowRight,
+} from 'lucide-react';
+import { api, extractErrorMessage } from '../lib/api';
+import { getCache, queueOfflineOrder } from '../lib/offlineDb';
+import { useToast } from '../context/ToastContext';
+import { formatDate, todayISO } from '../lib/format';
+import { Modal, SkeletonRows } from '../components/UI';
+
+// Show amounts without .00
+function money(val) {
+  const n = Number(val || 0);
+  const rounded = Math.round(n * 100) / 100;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: Number.isInteger(rounded) ? 0 : 2,
+  }).format(rounded);
+}
+
+function buildShareText(bill) {
+  const lines = [
+    `*MY SYNERGY*`,
+    `Changaramkulam, Malappuram Dt. 679575`,
+    `GSTIN: 32FKQPP8317A1Z3`,
+    `Contact: +91 96567 13500`,
+    `Shop: ${bill.shop_name}`,
+    `Date: ${bill.date}`,
+    bill.order_number ? `Order: ${bill.order_number}` : null,
+    `----------------`,
+    `പഴയ ബാക്കി: ${money(bill.old_balance)}`,
+  ].filter(Boolean);
+
+  if (bill.delivered_items?.length) {
+    lines.push('');
+    lines.push('*Delivered:*');
+    for (const i of bill.delivered_items) {
+      const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
+      lines.push(`• ${i.name} (${i.qty} ${unitLabel}) — ${money(i.line_total)}`);
+    }
+    lines.push(`Bill Total: ${money(bill.delivered_total)}`);
+  }
+
+  if (bill.pending_items?.length) {
+    lines.push('');
+    lines.push('*Pending:*');
+    for (const i of bill.pending_items) {
+      lines.push(`• ${i.name} (${i.qty} ${i.unit_type === 'BOX' ? 'box' : 'pc'})`);
+    }
+  }
+
+  lines.push('');
+  if (Number(bill.amount_received) > 0) {
+    lines.push(`കിട്ടിയത് (${bill.payment_method || 'CASH'}): ${money(bill.amount_received)}`);
+  }
+  lines.push(`*പുതിയ ബാക്കി: ${money(bill.new_balance)}*`);
+  return lines.join('\n');
+}
+
+export default function SimpleShopScreen() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { notify } = useToast();
+
+  const [step, setStep] = useState(1); // 1 Order | 2 Delivery & Payment | 3 Bill
+  const [shop, setShop] = useState(null);
+  const [nextShop, setNextShop] = useState(null);
+  const [products, setProducts] = useState([]);
+  const [shopPriceMap, setShopPriceMap] = useState({});
+  const [search, setSearch] = useState('');
+
+  const [cart, setCart] = useState({});
+  const [deliveredMap, setDeliveredMap] = useState({});
+  const [amountReceived, setAmountReceived] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [saving, setSaving] = useState(false);
+  const [savedBill, setSavedBill] = useState(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+
+  // Popovers / Modals
+  const [keypadTarget, setKeypadTarget] = useState(null);
+  const [priceTarget, setPriceTarget] = useState(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showReturnModal, setShowReturnModal] = useState(false);
+  const [retForm, setRetForm] = useState({ product: '', qty: '1', unit_price: '', condition: 'GOOD' });
+  const [showReminderModal, setShowReminderModal] = useState(false);
+  const [remDays, setRemDays] = useState('26');
+  const [remDate, setRemDate] = useState('');
+
+  // Collect payment without new order + History modal
+  const [showPayModal, setShowPayModal] = useState(false);
+  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH' });
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyItems, setHistoryItems] = useState([]);
+
+  const load = async () => {
+    if (navigator.onLine) {
+      try {
+        const [sRes, pRes, snapRes, dueRes] = await Promise.all([
+          api.get(`/shops/${id}/`),
+          api.get('/products/?page_size=200'),
+          api.get('/products/sync_snapshot/'),
+          api.get('/shops/due_today/?view=summary'),
+        ]);
+        setShop(sRes.data);
+        setRemDays(String(sRes.data.reminder_days || 26));
+        setRemDate(sRes.data.next_visit_date || '');
+        setProducts((pRes.data.results || pRes.data).filter((p) => p.is_active));
+        setShopPriceMap(
+          snapRes.data.shop_prices?.[String(id)] || snapRes.data.shop_prices?.[Number(id)] || {}
+        );
+        const upcoming = (dueRes.data?.shops || []).find(
+          (s) => !s.visited_today && String(s.id) !== String(id)
+        );
+        setNextShop(upcoming || null);
+        return;
+      } catch {
+        // fallback to IndexedDB cache
+      }
+    }
+    const [cShops, cProducts, cPrices] = await Promise.all([
+      getCache('shops'),
+      getCache('products'),
+      getCache('shop_prices'),
+    ]);
+    const found = (cShops || []).find((s) => String(s.id) === String(id));
+    if (found) setShop(found);
+    if (cProducts) setProducts(cProducts);
+    if (cPrices) setShopPriceMap(cPrices[String(id)] || cPrices[Number(id)] || {});
+  };
+
+  useEffect(() => {
+    setStep(1);
+    setCart({});
+    setSavedBill(null);
+    load();
+  }, [id]);
+
+  const getDefaultShopPrice = (p) => {
+    if (!p) return 0;
+    const special = shopPriceMap[String(p.id)] ?? shopPriceMap[Number(p.id)];
+    return special !== undefined ? Number(special) : Number(p.default_selling_price);
+  };
+
+  const getRate = (p) => {
+    const e = cart[p.id];
+    if (e && e.unit_price !== undefined && e.unit_price !== '') return Number(e.unit_price);
+    return getDefaultShopPrice(p);
+  };
+
+  const getConv = (p, unitType) => (unitType === 'BOX' ? Number(p.box_conversion_qty || 1) : 1);
+
+  const getMaxDeliverable = (p, orderedQty, unitType) => {
+    const conv = getConv(p, unitType);
+    const maxUnits = Math.floor(Math.max(0, Number(p.available_stock || 0)) / conv);
+    return Math.min(orderedQty, maxUnits);
+  };
+
+  const setQty = (productId, newQty) => {
+    setCart((prev) => {
+      const cur = prev[productId] || { qty: 0, unit_type: 'PIECE' };
+      const q = Math.max(0, Math.floor(Number(newQty) || 0));
+      return { ...prev, [productId]: { ...cur, qty: q } };
+    });
+  };
+
+  const updateCart = (productId, patch) => {
+    setCart((prev) => {
+      const cur = prev[productId] || { qty: 0, unit_type: 'PIECE' };
+      return { ...prev, [productId]: { ...cur, ...patch } };
+    });
+  };
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku?.toLowerCase().includes(q));
+  }, [products, search]);
+
+  const selectedList = useMemo(
+    () =>
+      products
+        .filter((p) => (cart[p.id]?.qty || 0) > 0)
+        .map((p) => {
+          const e = cart[p.id];
+          const conv = getConv(p, e.unit_type);
+          const rate = getRate(p);
+          return {
+            product: p,
+            qty: e.qty,
+            unit_type: e.unit_type,
+            conv,
+            rate,
+            lineTotal: e.qty * conv * rate,
+            maxDeliver: getMaxDeliverable(p, e.qty, e.unit_type),
+          };
+        }),
+    [products, cart, shopPriceMap]
+  );
+
+  const itemCount = selectedList.length;
+  const orderTotal = selectedList.reduce((sum, x) => sum + x.lineTotal, 0);
+
+  const goToStep2 = () => {
+    if (!selectedList.length) return;
+    const prefilled = {};
+    for (const x of selectedList) prefilled[x.product.id] = x.maxDeliver;
+    setDeliveredMap(prefilled);
+    setAmountReceived('');
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const deliveredTotal = useMemo(
+    () =>
+      selectedList.reduce((sum, x) => {
+        const d = Math.min(x.maxDeliver, Math.max(0, Number(deliveredMap[x.product.id] ?? 0)));
+        return sum + d * x.conv * x.rate;
+      }, 0),
+    [selectedList, deliveredMap]
+  );
+
+  const oldBalance = Number(shop?.outstanding_balance || 0);
+  const totalDue = oldBalance + deliveredTotal;
+  const receivedNum = Number(amountReceived || 0);
+  const remainingBalance = totalDue - receivedNum;
+
+  const submitBill = async (orderOnly = false) => {
+    setSaving(true);
+    try {
+      const items = selectedList.map((x) => {
+        const dQty = orderOnly
+          ? 0
+          : Math.min(x.maxDeliver, Math.max(0, Number(deliveredMap[x.product.id] ?? 0)));
+        const defaultSp = Number(x.product.default_selling_price);
+        return {
+          product: x.product.id,
+          unit_type: x.unit_type,
+          ordered_qty: x.qty,
+          delivered_qty: dQty,
+          unit_price: x.rate,
+          save_shop_price: cart[x.product.id]?.unit_price !== undefined && x.rate !== defaultSp,
+        };
+      });
+
+      if (!navigator.onLine) {
+        await queueOfflineOrder({
+          shop: Number(id),
+          order_date: todayISO(),
+          items: items.map((i) => ({
+            product: i.product,
+            unit_type: i.unit_type,
+            ordered_qty: i.ordered_qty,
+            unit_price: i.unit_price,
+          })),
+        });
+        setCart({});
+        setStep(1);
+        notify('Order save ആയി (Offline)', 'info');
+        return;
+      }
+
+      const { data } = await api.post(`/shops/${id}/quick_bill/`, {
+        items,
+        amount_received: orderOnly ? 0 : receivedNum,
+        payment_method: paymentMethod,
+      });
+
+      setSavedBill(data);
+      setCart({});
+      setDeliveredMap({});
+      setAmountReceived('');
+      setStep(3);
+      notify('Order save ആയി');
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const downloadPdf = async (bill) => {
+    setPdfLoading(true);
+    try {
+      const res = await api.post(`/shops/${id}/bill_pdf/`, bill, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bill_${shop.name.replace(/\s+/g, '_')}_${bill.date}.pdf`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+      notify('PDF download ആയി');
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const shareWhatsApp = (bill) => {
+    const text = encodeURIComponent(buildShareText(bill));
+    const phone = String(bill.shop_phone || '').replace(/\D/g, '');
+    const waPhone = phone.length === 10 ? `91${phone}` : phone;
+    window.open(waPhone ? `https://wa.me/${waPhone}?text=${text}` : `https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const openHistory = async () => {
+    setShowHistoryModal(true);
+    try {
+      const { data } = await api.get(`/shops/${id}/history/`);
+      setHistoryItems(data || []);
+    } catch {
+      setHistoryItems([]);
+    }
+  };
+
+  const handleCollectPayment = async (ev) => {
+    ev.preventDefault();
+    try {
+      await api.post('/finance/payments/', {
+        shop: Number(id),
+        amount: Number(payForm.amount),
+        payment_method: payForm.method,
+        payment_date: todayISO(),
+      });
+      notify('Payment save ആയി');
+      setShowPayModal(false);
+      setPayForm({ amount: '', method: 'CASH' });
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleCancelOrder = async (orderId, orderNumber) => {
+    if (!window.confirm(`Cancel ${orderNumber}? Stock and shop balance will be reversed.`)) return;
+    try {
+      await api.post(`/orders/${orderId}/cancel/`, { reason: 'Cancelled from shop history' });
+      notify(`${orderNumber} cancelled & reversed`);
+      openHistory();
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const saveReturn = async (ev) => {
+    ev.preventDefault();
+    try {
+      const p = products.find((x) => Number(x.id) === Number(retForm.product));
+      const price = retForm.unit_price ? Number(retForm.unit_price) : getDefaultShopPrice(p);
+      await api.post('/finance/returns/', {
+        shop: Number(id),
+        return_date: todayISO(),
+        reason: `Return (${retForm.condition})`,
+        items: [{
+          product: Number(retForm.product),
+          base_quantity: Number(retForm.qty),
+          unit_price: price,
+          restock: retForm.condition === 'GOOD',
+        }],
+      });
+      notify('Return save ആയി');
+      setShowReturnModal(false);
+      setRetForm({ product: '', qty: '1', unit_price: '', condition: 'GOOD' });
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const saveReminder = async (ev) => {
+    ev.preventDefault();
+    try {
+      await api.patch(`/shops/${id}/`, {
+        reminder_days: Number(remDays || 26),
+        next_visit_date: remDate || null,
+      });
+      notify('Reminder save ആയി');
+      setShowReminderModal(false);
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleKeypadKey = (key) => {
+    if (!keypadTarget) return;
+    setKeypadTarget((prev) => {
+      if (!prev) return null;
+      if (key === 'C') return { ...prev, value: '' };
+      if (key === 'BACK') return { ...prev, value: prev.value.slice(0, -1) };
+      const next = prev.value === '0' ? key : `${prev.value}${key}`;
+      return { ...prev, value: next.slice(0, 5) };
+    });
+  };
+
+  if (!shop) return <SkeletonRows rows={6} />;
+
+  return (
+    <div className={step === 1 && itemCount > 0 ? 'space-y-3 pb-24' : 'space-y-3 pb-8'}>
+      {/* Header with subtle More button for rare actions */}
+      <div className="flex items-center gap-2">
+        {step === 2 ? (
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+        ) : (
+          <Link
+            to="/"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        )}
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-bold text-brand-900">{shop.name}</h1>
+          <p className="text-xs text-slate-500">പഴയ ബാക്കി: {money(oldBalance)}</p>
+        </div>
+        {shop.phone && (
+          <a
+            href={`tel:${shop.phone}`}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-800"
+            title={shop.phone}
+          >
+            <Phone className="h-4 w-4" />
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowMoreMenu(true)}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600"
+          title="More"
+        >
+          <MoreVertical className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Top To collect / To give + Quick Collect Payment & History */}
+      {step === 1 && (
+        <div className="grid grid-cols-3 gap-2">
+          <div className="card p-2.5 text-center">
+            <p className="text-[10px] font-bold uppercase text-slate-400">
+              {oldBalance >= 0 ? 'To collect' : 'To give'}
+            </p>
+            <p className={`text-sm font-bold ${oldBalance > 0 ? 'text-rose-600' : oldBalance < 0 ? 'text-emerald-700' : 'text-slate-700'}`}>
+              {money(Math.abs(oldBalance))}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPayModal(true)}
+            className="card flex items-center justify-center p-2.5 text-xs font-bold text-brand-800 hover:bg-brand-50"
+          >
+            Collect payment
+          </button>
+          <button
+            type="button"
+            onClick={openHistory}
+            className="card flex items-center justify-center p-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            History
+          </button>
+        </div>
+      )}
+
+      {/* Step Bar: 1 Order > 2 Delivery & Payment > 3 Bill */}
+      <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-[11px] font-bold shadow-card">
+        <span className={step === 1 ? 'text-brand-800' : step > 1 ? 'text-emerald-700' : 'text-slate-400'}>
+          1 Order
+        </span>
+        <span className="text-slate-300">›</span>
+        <span className={step === 2 ? 'text-brand-800' : step > 2 ? 'text-emerald-700' : 'text-slate-400'}>
+          2 Delivery & Payment
+        </span>
+        <span className="text-slate-300">›</span>
+        <span className={step === 3 ? 'text-brand-800' : 'text-slate-400'}>
+          3 Bill
+        </span>
+      </div>
+
+      {step === 1 && (
+        <>
+          {/* Search */}
+          <div className="relative">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+            <input
+              className="input py-2.5 pl-10 text-base"
+              placeholder="Product തിരയുക..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          {!products.length ? (
+            <div className="card p-8 text-center">
+              <p className="text-base font-bold text-slate-800">Products ഒന്നുമില്ല</p>
+              <p className="mt-1 text-sm text-slate-500">ആദ്യം Stock / Products ചേർക്കുക.</p>
+              <Link to="/stock" className="btn-primary mt-4 px-6 py-3">Stock ചേർക്കുക</Link>
+            </div>
+          ) : (
+            <div className="card divide-y divide-slate-100 overflow-hidden">
+              {filteredProducts.map((p) => {
+                const e = cart[p.id] || { qty: 0, unit_type: 'PIECE' };
+                const hasBox = Number(p.box_conversion_qty || 1) > 1;
+                const rate = getRate(p);
+                const conv = getConv(p, e.unit_type);
+                const lineTotal = e.qty * conv * rate;
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex items-center justify-between gap-2 px-3 py-2.5 ${
+                      e.qty > 0 ? 'bg-brand-50/50' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-slate-900">{p.name}</p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-semibold text-brand-800">{money(rate)}</span>
+                        <span>Stock: {p.available_stock}</span>
+                        {e.qty > 0 && (
+                          <span className="font-bold text-brand-800">{money(lineTotal)}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {hasBox && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCart(p.id, { unit_type: e.unit_type === 'BOX' ? 'PIECE' : 'BOX' })
+                        }
+                        className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-bold text-brand-900"
+                      >
+                        {e.unit_type === 'BOX' ? 'Box' : 'Pc'}
+                      </button>
+                    )}
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setQty(p.id, e.qty - 1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900 active:scale-95"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKeypadTarget({ product: p, value: e.qty > 0 ? String(e.qty) : '' })}
+                        className="flex h-9 min-w-[2.5rem] items-center justify-center rounded-xl bg-white px-2 text-base font-bold text-slate-900 ring-1 ring-slate-200"
+                      >
+                        {e.qty}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQty(p.id, e.qty + 1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-800 text-white active:scale-95"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sticky Bar with ONE main button: Next */}
+          {itemCount > 0 && (
+            <div className="fixed inset-x-0 bottom-[68px] z-20 px-4 lg:bottom-4 lg:left-56">
+              <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-2xl bg-brand-800 px-4 py-3 text-white shadow-xl">
+                <div>
+                  <p className="text-xs text-brand-200">{itemCount} item{itemCount === 1 ? '' : 's'}</p>
+                  <p className="text-lg font-bold text-gold-200">{money(orderTotal)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={goToStep2}
+                  className="btn-gold px-7 py-2.5 text-base font-bold"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {step === 2 && (
+        <div className="space-y-4">
+          <div className="card divide-y divide-slate-100 overflow-hidden">
+            {selectedList.map((x) => {
+              const delQty = Math.min(x.maxDeliver, Math.max(0, Number(deliveredMap[x.product.id] ?? 0)));
+              const pendQty = Math.max(0, x.qty - delQty);
+              const delAmt = delQty * x.conv * x.rate;
+              return (
+                <div key={x.product.id} className="space-y-2 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-900">{x.product.name}</p>
+                      <p className="text-xs text-slate-500">
+                        Order: {x.qty} · Stock: {x.product.available_stock}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-sm font-bold text-brand-800">{money(delAmt)}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold">
+                      <span className="text-brand-800">കൊടുത്തത്</span>
+                      {pendQty > 0 && (
+                        <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">
+                          Pending: {pendQty}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeliveredMap((prev) => ({
+                            ...prev,
+                            [x.product.id]: Math.max(0, delQty - 1),
+                          }))
+                        }
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <span className="w-8 text-center text-base font-bold text-slate-900">{delQty}</span>
+                      <button
+                        type="button"
+                        disabled={delQty >= x.maxDeliver}
+                        onClick={() =>
+                          setDeliveredMap((prev) => ({
+                            ...prev,
+                            [x.product.id]: Math.min(x.maxDeliver, delQty + 1),
+                          }))
+                        }
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-800 text-white disabled:opacity-40"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card space-y-2 p-4 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>പഴയ ബാക്കി</span>
+              <span className="font-semibold text-slate-900">{money(oldBalance)}</span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>Bill തുക</span>
+              <span className="font-semibold text-brand-800">+ {money(deliveredTotal)}</span>
+            </div>
+            <div className="flex justify-between border-t border-gold-200 pt-2 text-base font-bold text-brand-900">
+              <span>ആകെ ബാക്കി</span>
+              <span>{money(totalDue)}</span>
+            </div>
+          </div>
+
+          <div className="card space-y-3 p-4">
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'CASH', label: 'Cash' },
+                { id: 'UPI', label: 'UPI' },
+                { id: 'BANK_TRANSFER', label: 'Bank' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPaymentMethod(m.id)}
+                  className={`rounded-xl py-2.5 text-sm font-bold ${
+                    paymentMethod === m.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              placeholder="കിട്ടിയ തുക"
+              className="input py-3 text-xl font-bold"
+              value={amountReceived}
+              onChange={(e) => setAmountReceived(e.target.value)}
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setAmountReceived(String(Math.max(0, totalDue)))} className="btn-secondary py-2.5 text-sm font-bold">
+                Full
+              </button>
+              <button type="button" onClick={() => setAmountReceived('0')} className="btn-secondary py-2.5 text-sm font-bold">
+                No payment
+              </button>
+            </div>
+
+            <div className="flex justify-between border-t border-slate-100 pt-3 text-lg font-bold">
+              <span className="text-brand-900">ബാക്കി തുക</span>
+              <span className={remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}>
+                {money(remainingBalance)}
+              </span>
+            </div>
+          </div>
+
+          {/* ONE main button: Save */}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => submitBill(false)}
+            className="btn-primary w-full py-4 text-lg font-bold"
+          >
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => submitBill(true)}
+            className="w-full py-2 text-center text-xs font-semibold text-slate-500 underline underline-offset-2"
+          >
+            Save order only (പിന്നീട് കൊടുക്കാൻ)
+          </button>
+        </div>
+      )}
+
+      {step === 3 && savedBill && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-50 p-4 text-emerald-800 ring-1 ring-emerald-200">
+            <CheckCircle2 className="h-7 w-7 shrink-0" />
+            <div>
+              <p className="text-base font-bold">Order save ആയി</p>
+              <p className="text-xs">പുതിയ ബാക്കി: <strong>{money(savedBill.new_balance)}</strong></p>
+            </div>
+          </div>
+
+          <pre className="card whitespace-pre-wrap p-4 font-sans text-sm leading-relaxed text-slate-800">
+            {buildShareText(savedBill)}
+          </pre>
+
+          {/* ONE main button: Share bill */}
+          <button
+            type="button"
+            onClick={() => shareWhatsApp(savedBill)}
+            className="btn-gold w-full py-4 text-lg font-bold"
+          >
+            <MessageCircle className="h-5 w-5" /> Share bill
+          </button>
+
+          <button
+            type="button"
+            disabled={pdfLoading}
+            onClick={() => downloadPdf(savedBill)}
+            className="btn-secondary w-full py-3 text-sm font-bold"
+          >
+            <Download className="h-4 w-4" /> PDF Bill
+          </button>
+
+          {/* Next shop button */}
+          {nextShop ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/shops/${nextShop.id}`)}
+              className="btn-primary w-full py-3.5 text-base font-bold"
+            >
+              Next shop: {nextShop.name} <ArrowRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <Link to="/" className="btn-primary w-full py-3.5 text-base font-bold">
+              Today-ലേക്ക് മടങ്ങുക
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* More Menu Modal (rare actions: Return, Reminder, Price Edit) */}
+      <Modal open={showMoreMenu} onClose={() => setShowMoreMenu(false)} title="More">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => { setShowMoreMenu(false); setShowReturnModal(true); }}
+            className="btn-secondary w-full justify-start py-3.5 text-sm font-bold"
+          >
+            Return ചേർക്കുക
+          </button>
+          <button
+            type="button"
+            onClick={() => { setShowMoreMenu(false); setShowReminderModal(true); }}
+            className="btn-secondary w-full justify-start py-3.5 text-sm font-bold"
+          >
+            Reminder ({shop.next_visit_date ? formatDate(shop.next_visit_date) : `Every ${shop.reminder_days || 26}d`})
+          </button>
+          {products.length > 0 && (
+            <div className="border-t border-slate-100 pt-2">
+              <p className="mb-1.5 text-xs font-bold text-slate-500">ഈ shop-ന്റെ വില മാറ്റുക (Price Edit)</p>
+              <select
+                className="input py-2.5 text-sm"
+                defaultValue=""
+                onChange={(e) => {
+                  const p = products.find((x) => Number(x.id) === Number(e.target.value));
+                  if (p) {
+                    setShowMoreMenu(false);
+                    setPriceTarget({ product: p, value: String(getRate(p)) });
+                  }
+                }}
+              >
+                <option value="">Select product...</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({money(getRate(p))})</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Number Keypad Modal */}
+      <Modal
+        open={Boolean(keypadTarget)}
+        onClose={() => setKeypadTarget(null)}
+        title={keypadTarget?.product?.name || 'Quantity'}
+      >
+        {keypadTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-brand-50 py-4 text-center text-3xl font-bold text-brand-900">
+              {keypadTarget.value || '0'}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handleKeypadKey(k)}
+                  className="flex h-14 items-center justify-center rounded-xl bg-slate-100 text-xl font-bold text-slate-900 active:bg-slate-200"
+                >
+                  {k === 'BACK' ? <Delete className="h-5 w-5" /> : k}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setQty(keypadTarget.product.id, Number(keypadTarget.value || 0));
+                setKeypadTarget(null);
+              }}
+              className="btn-primary w-full py-3.5 text-base font-bold"
+            >
+              Done
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      {/* Edit Price Modal */}
+      <Modal
+        open={Boolean(priceTarget)}
+        onClose={() => setPriceTarget(null)}
+        title={priceTarget ? `വില: ${priceTarget.product.name}` : 'Edit Price'}
+      >
+        {priceTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateCart(priceTarget.product.id, { unit_price: priceTarget.value });
+              setPriceTarget(null);
+            }}
+            className="space-y-4"
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              autoFocus
+              className="input py-3 text-2xl font-bold"
+              value={priceTarget.value}
+              onChange={(e) => setPriceTarget({ ...priceTarget, value: e.target.value })}
+            />
+            <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">
+              Save Price
+            </button>
+          </form>
+        )}
+      </Modal>
+
+      {/* Return Modal with Condition: Good / Damaged / Expired */}
+      <Modal open={showReturnModal} onClose={() => setShowReturnModal(false)} title="Return ചേർക്കുക">
+        <form onSubmit={saveReturn} className="space-y-3">
+          <select
+            className="input py-3 text-base"
+            required
+            value={retForm.product}
+            onChange={(ev) => {
+              const p = products.find((x) => Number(x.id) === Number(ev.target.value));
+              setRetForm({ ...retForm, product: ev.target.value, unit_price: p ? String(getDefaultShopPrice(p)) : '' });
+            }}
+          >
+            <option value="">Select product...</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'GOOD', label: 'Good' },
+              { id: 'DAMAGED', label: 'Damaged' },
+              { id: 'EXPIRED', label: 'Expired' },
+            ].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setRetForm({ ...retForm, condition: c.id })}
+                className={`rounded-xl py-2.5 text-xs font-bold ${
+                  retForm.condition === c.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500">
+            {retForm.condition === 'GOOD'
+              ? 'Good items return to sellable stock.'
+              : 'Kept separately — never sold again.'}
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <input type="number" min="1" required placeholder="Qty" className="input py-3 text-base" value={retForm.qty} onChange={(ev) => setRetForm({ ...retForm, qty: ev.target.value })} />
+            <input type="number" step="0.01" placeholder="Price" className="input py-3 text-base" value={retForm.unit_price} onChange={(ev) => setRetForm({ ...retForm, unit_price: ev.target.value })} />
+          </div>
+          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+        </form>
+      </Modal>
+
+      {/* Collect Payment Modal (without new order) */}
+      <Modal open={showPayModal} onClose={() => setShowPayModal(false)} title="Collect payment">
+        <form onSubmit={handleCollectPayment} className="space-y-3">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { id: 'CASH', label: 'Cash' },
+              { id: 'UPI', label: 'UPI' },
+              { id: 'BANK_TRANSFER', label: 'Bank' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setPayForm({ ...payForm, method: m.id })}
+                className={`rounded-xl py-2.5 text-sm font-bold ${
+                  payForm.method === m.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="number"
+            inputMode="decimal"
+            min="1"
+            step="0.01"
+            required
+            autoFocus
+            placeholder="₹ Amount"
+            className="input py-3 text-xl font-bold"
+            value={payForm.amount}
+            onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+          />
+          {oldBalance > 0 && (
+            <button
+              type="button"
+              onClick={() => setPayForm({ ...payForm, amount: String(oldBalance) })}
+              className="btn-secondary w-full py-2 text-xs font-bold"
+            >
+              Full ({money(oldBalance)})
+            </button>
+          )}
+          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+        </form>
+      </Modal>
+
+      {/* History Modal */}
+      <Modal open={showHistoryModal} onClose={() => setShowHistoryModal(false)} title="History">
+        <div className="space-y-2">
+          {historyItems.map((h) => (
+            <div key={`${h.type}-${h.id}`} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">
+                    {h.type} · {h.title}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{formatDate(h.date)} · {h.subtitle}</p>
+                </div>
+                <p className="text-sm font-bold text-brand-800">{money(h.amount)}</p>
+              </div>
+              <div className="mt-2 flex gap-2">
+                {h.type === 'BILL' && h.bill && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowHistoryModal(false);
+                      setSavedBill(h.bill);
+                      setStep(3);
+                    }}
+                    className="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800"
+                  >
+                    View / Share Bill
+                  </button>
+                )}
+                {h.type === 'ORDER' && h.status !== 'CANCELLED' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelOrder(h.id, h.title)}
+                    className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                  >
+                    Cancel / Reverse
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+          {!historyItems.length && (
+            <p className="py-6 text-center text-xs text-slate-400">No history yet.</p>
+          )}
+        </div>
+      </Modal>
+
+      {/* Reminder Modal */}
+      <Modal open={showReminderModal} onClose={() => setShowReminderModal(false)} title="അടുത്ത visit reminder">
+        <form onSubmit={saveReminder} className="space-y-4">
+          <div className="grid grid-cols-4 gap-2">
+            {['7', '14', '26', '30'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => { setRemDays(d); setRemDate(''); }}
+                className={`rounded-xl py-2.5 text-sm font-bold ${
+                  remDays === d && !remDate ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {d}d
+              </button>
+            ))}
+          </div>
+          <input type="date" className="input py-2.5 text-base" value={remDate} onChange={(ev) => setRemDate(ev.target.value)} />
+          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+        </form>
+      </Modal>
+    </div>
+  );
+}

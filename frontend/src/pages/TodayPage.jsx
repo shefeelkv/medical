@@ -1,0 +1,226 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight, CheckCircle2, AlertCircle, MapPin, Play, Check } from 'lucide-react';
+import { api } from '../lib/api';
+import { SkeletonRows } from '../components/UI';
+
+function money(val) {
+  const n = Number(val || 0);
+  const rounded = Math.round(n * 100) / 100;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: Number.isInteger(rounded) ? 0 : 2,
+  }).format(rounded);
+}
+
+export default function TodayPage() {
+  const [summary, setSummary] = useState(null);
+  const [stockInfo, setStockInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([
+      api.get('/shops/due_today/?view=summary'),
+      api.get('/inventory/batches/summary/'),
+    ])
+      .then(([sRes, stRes]) => {
+        setSummary(sRes.data);
+        setStockInfo(stRes.data);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const shops = summary?.shops || [];
+  const total = summary?.total_shops || 0;
+  const visited = summary?.visited_today || 0;
+  const overdue = summary?.overdue_count || 0;
+  const pct = total > 0 ? Math.round((visited / total) * 100) : 0;
+
+  // First-time setup checks
+  const hasProducts = (stockInfo?.products || []).length > 0;
+  const hasStock = (stockInfo?.total_owned_units || 0) + (stockInfo?.total_consignment_units || 0) > 0;
+  const hasShops = total > 0;
+  const setupDone = hasProducts && hasStock && hasShops;
+
+  const setupSteps = [
+    { num: 1, done: hasProducts, label: 'Products ചേർക്കുക', to: '/products', btn: 'Products ചേർക്കുക' },
+    { num: 2, done: hasStock, label: 'Stock ചേർക്കുക', to: '/stock', btn: 'Stock ചേർക്കുക' },
+    { num: 3, done: hasShops, label: 'Shops ചേർക്കുക (route & balance)', to: '/more', btn: 'Shop ചേർക്കുക' },
+  ];
+  const nextSetup = setupSteps.find((st) => !st.done);
+
+  // Highlight the next unvisited shop
+  const nextShop = useMemo(() => shops.find((s) => !s.visited_today) || null, [shops]);
+
+  // Group remaining shops by route order
+  const grouped = useMemo(() => {
+    const map = new Map();
+    for (const s of shops) {
+      if (nextShop && s.id === nextShop.id) continue;
+      const key = s.route_name || 'Other';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(s);
+    }
+    return Array.from(map.entries());
+  }, [shops, nextShop]);
+
+  return (
+    <div className="space-y-4">
+      {/* Today Progress Hero */}
+      <div className="overflow-hidden rounded-2xl bg-brand-800 p-5 text-white shadow-card">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">ഇന്ന് · Today</p>
+            <h1 className="mt-0.5 text-2xl font-bold">
+              {visited} / {total}{' '}
+              <span className="text-sm font-medium text-brand-200">കഴിഞ്ഞു</span>
+            </h1>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-brand-200">ബാക്കി · Balance</p>
+            <p className="mt-0.5 text-xl font-bold text-gold-200">
+              {money(summary?.total_balance || 0)}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-brand-900/70">
+          <div
+            className="h-full rounded-full bg-gold-400 transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+
+        <div className="mt-2.5 flex items-center justify-between text-xs text-brand-100">
+          <span>{pct}% complete</span>
+          {overdue > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-100">
+              <AlertCircle className="h-3.5 w-3.5" /> {overdue} overdue
+            </span>
+          ) : (
+            <span className="text-gold-200">എല്ലാം സമയത്ത്</span>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <SkeletonRows rows={4} />
+      ) : (
+        <>
+          {/* First-time Setup Card (shown until all 3 steps are done) */}
+          {!setupDone && (
+            <div className="card space-y-3 border-gold-300 bg-gold-50/70 p-4">
+              <p className="text-sm font-bold text-brand-900">തുടങ്ങാം · Quick Setup</p>
+              <div className="space-y-2">
+                {setupSteps.map((st) => (
+                  <div key={st.num} className="flex items-center gap-2.5 text-sm">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                        st.done ? 'bg-emerald-600 text-white' : 'bg-white text-brand-900 ring-1 ring-brand-300'
+                      }`}
+                    >
+                      {st.done ? <Check className="h-3.5 w-3.5" /> : st.num}
+                    </span>
+                    <span className={st.done ? 'font-medium text-emerald-800 line-through' : 'font-semibold text-slate-900'}>
+                      {st.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {nextSetup && (
+                <Link to={nextSetup.to} className="btn-primary w-full py-3.5 text-base font-bold">
+                  {nextSetup.btn}
+                </Link>
+              )}
+            </div>
+          )}
+
+          {/* Highlight Next Shop with big "Start visit" button */}
+          {nextShop && (
+            <div className="card border-brand-600 bg-white p-4 ring-2 ring-brand-500/15">
+              <p className="text-xs font-bold uppercase tracking-wider text-gold-600">
+                അടുത്ത shop · Next Shop
+              </p>
+              <div className="mt-1.5 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="truncate text-xl font-bold text-brand-900">{nextShop.name}</h2>
+                  <p className="text-sm text-slate-500">{nextShop.place}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] text-slate-400">ബാക്കി</p>
+                  <p className={`text-lg font-bold ${nextShop.outstanding_balance > 0 ? 'text-rose-600' : 'text-brand-700'}`}>
+                    {money(nextShop.outstanding_balance)}
+                  </p>
+                </div>
+              </div>
+              <Link
+                to={`/shops/${nextShop.id}`}
+                className="btn-primary mt-4 w-full py-4 text-lg font-bold"
+              >
+                <Play className="h-5 w-5 fill-current" /> Start visit
+              </Link>
+            </div>
+          )}
+
+          {/* Empty state when no shops exist */}
+          {!shops.length ? (
+            <div className="card p-8 text-center">
+              <p className="text-base font-bold text-slate-800">Shops ഒന്നുമില്ല</p>
+              <p className="mt-1 text-sm text-slate-500">ആദ്യം ഒരു shop ചേർക്കുക.</p>
+              <Link to="/more" className="btn-primary mt-4 px-6 py-3 text-base">
+                Shop ചേർക്കുക
+              </Link>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {grouped.map(([routeName, routeShops]) => (
+                <div key={routeName} className="space-y-2">
+                  <div className="flex items-center gap-1.5 px-1 text-xs font-bold uppercase tracking-wider text-brand-800">
+                    <MapPin className="h-3.5 w-3.5 text-gold-500" />
+                    <span>{routeName}</span>
+                  </div>
+
+                  {routeShops.map((s) => (
+                    <Link
+                      key={s.id}
+                      to={`/shops/${s.id}`}
+                      className={`card flex items-center justify-between gap-3 p-3.5 transition active:scale-[0.99] ${
+                        s.visited_today ? 'border-emerald-200 bg-emerald-50/40' : ''
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
+                            s.visited_today
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : s.is_overdue
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-brand-50 text-brand-800'
+                          }`}
+                        >
+                          {s.visited_today ? <CheckCircle2 className="h-5 w-5" /> : s.visit_sequence < 9999 ? s.visit_sequence : '•'}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
+                          <p className="text-xs text-slate-500">{s.place}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 text-right">
+                        <p className={`text-sm font-bold ${s.outstanding_balance > 0 ? 'text-rose-600' : 'text-brand-700'}`}>
+                          {money(s.outstanding_balance)}
+                        </p>
+                        <ChevronRight className="h-4 w-4 text-slate-400" />
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

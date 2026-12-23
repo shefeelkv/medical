@@ -1,0 +1,694 @@
+from datetime import timedelta
+from decimal import Decimal
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import permissions, serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from accounts.permissions import IsSalesWriteOrReadOnly
+from audit.utils import log_audit
+from deliveries.models import Delivery, DeliveryItem
+from deliveries.views import generate_delivery_number
+from finance.models import LedgerEntry, Payment
+from finance.views import generate_number
+from inventory.services import InsufficientStockError, InventoryService
+from products.models import Product
+from routes.models import RouteShop
+from sales.models import Order
+from sales.serializers import add_item_to_order, generate_order_number
+from .models import Shop
+
+
+def _compute_due_info(shop: Shop):
+    today = timezone.localdate()
+    if shop.next_visit_date:
+        next_due = shop.next_visit_date
+        days_overdue = (today - next_due).days
+        return next_due, max(0, days_overdue), today >= next_due
+    days = shop.reminder_days or 26
+    ref_date = max(
+        [d for d in [shop.last_visit_date, shop.last_order_date] if d is not None],
+        default=None,
+    )
+    if ref_date is None:
+        return today, 0, True
+    next_due = ref_date + timedelta(days=days)
+    days_overdue = (today - next_due).days
+    return next_due, max(0, days_overdue), today >= next_due
+
+
+class ShopSerializer(serializers.ModelSerializer):
+    route_name = serializers.CharField(source='route.name', read_only=True, default='')
+    outstanding_balance = serializers.SerializerMethodField()
+    next_due_date = serializers.SerializerMethodField()
+    days_overdue = serializers.SerializerMethodField()
+    is_due = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Shop
+        fields = [
+            'id', 'name', 'place', 'owner_name', 'phone', 'alt_phone',
+            'address', 'route', 'route_name', 'notes', 'opening_balance',
+            'outstanding_balance', 'gstin', 'last_visit_date', 'last_order_date',
+            'reminder_days', 'next_visit_date', 'next_due_date', 'days_overdue', 'is_due',
+            'is_active', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['last_visit_date', 'last_order_date', 'created_at', 'updated_at']
+
+    def get_outstanding_balance(self, obj):
+        return float(obj.get_outstanding_balance())
+
+    def get_next_due_date(self, obj):
+        next_due, _, _ = _compute_due_info(obj)
+        return next_due.isoformat()
+
+    def get_days_overdue(self, obj):
+        _, days_overdue, _ = _compute_due_info(obj)
+        return days_overdue
+
+    def get_is_due(self, obj):
+        _, _, is_due = _compute_due_info(obj)
+        return is_due
+
+    def validate_opening_balance(self, value):
+        if self.instance is not None and value != self.instance.opening_balance:
+            raise serializers.ValidationError(
+                'Opening balance can only be set during shop creation / initial migration. Use ledger adjustments instead.'
+            )
+        return value
+
+
+class ShopViewSet(viewsets.ModelViewSet):
+    queryset = Shop.objects.select_related('route').all()
+    serializer_class = ShopSerializer
+    permission_classes = [IsSalesWriteOrReadOnly]
+    search_fields = ['name', 'place', 'phone', 'alt_phone', 'owner_name']
+    filterset_fields = ['route', 'is_active']
+    ordering_fields = ['name', 'place', 'last_order_date', 'created_at']
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        shop = serializer.save(created_by=self.request.user, updated_by=self.request.user)
+        # Create immutable opening balance ledger entry if non-zero
+        if shop.opening_balance and shop.opening_balance != Decimal('0.00'):
+            debit = shop.opening_balance if shop.opening_balance > 0 else Decimal('0.00')
+            credit = abs(shop.opening_balance) if shop.opening_balance < 0 else Decimal('0.00')
+            LedgerEntry.objects.create(
+                shop=shop,
+                entry_type='OPENING_BALANCE',
+                entry_date=timezone.localdate(),
+                debit=debit,
+                credit=credit,
+                description=f'Opening balance on shop creation ({shop.name})',
+                reference_type='Shop',
+                reference_id=str(shop.id),
+                created_by=self.request.user,
+            )
+        # Auto-assign to route sequence if route selected
+        if shop.route_id:
+            seq = RouteShop.objects.filter(route=shop.route).count() + 1
+            RouteShop.objects.get_or_create(route=shop.route, shop=shop, defaults={'visit_sequence': seq})
+        log_audit(
+            user=self.request.user, action='CREATE', entity_type='Shop',
+            entity_id=shop.id, summary=f'Created shop {shop.name} ({shop.place})',
+            new_data={'name': shop.name, 'opening_balance': str(shop.opening_balance)},
+            request=self.request,
+        )
+
+    def perform_update(self, serializer):
+        old_route_id = serializer.instance.route_id
+        shop = serializer.save(updated_by=self.request.user)
+        if shop.route_id and shop.route_id != old_route_id:
+            seq = RouteShop.objects.filter(route=shop.route).count() + 1
+            RouteShop.objects.get_or_create(route=shop.route, shop=shop, defaults={'visit_sequence': seq})
+        log_audit(
+            user=self.request.user, action='UPDATE', entity_type='Shop',
+            entity_id=shop.id, summary=f'Updated shop {shop.name}', request=self.request,
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        """Delete fully if never used; otherwise deactivate to keep history."""
+        if not request.user.has_role('ADMIN'):
+            return Response({'detail': 'Only Admin can delete shops.'}, status=status.HTTP_403_FORBIDDEN)
+        shop = self.get_object()
+        is_used = (
+            shop.orders.exists()
+            or shop.payments.exists()
+            or shop.ledger_entries.exists()
+            or shop.sales_returns.exists()
+        )
+        if is_used:
+            shop.is_active = False
+            shop.updated_by = request.user
+            shop.save(update_fields=['is_active', 'updated_by', 'updated_at'])
+            log_audit(
+                user=request.user, action='UPDATE', entity_type='Shop',
+                entity_id=shop.id, summary=f'Deactivated used shop {shop.name} (history kept)',
+                request=request,
+            )
+            return Response({'action': 'deactivated', 'detail': f'{shop.name} deactivated (history kept).'})
+        name = shop.name
+        sid = shop.id
+        shop.delete()
+        log_audit(
+            user=request.user, action='DELETE', entity_type='Shop',
+            entity_id=sid, summary=f'Deleted unused shop {name}',
+            request=request,
+        )
+        return Response({'action': 'deleted', 'detail': f'{name} deleted.'})
+
+    @action(detail=True, methods=['get'])
+    def ledger(self, request, pk=None):
+        shop = self.get_object()
+        entries = shop.ledger_entries.order_by('entry_date', 'id')
+        running = Decimal('0.00')
+        rows = []
+        for e in entries:
+            running += (e.debit - e.credit)
+            rows.append(
+                {
+                    'id': e.id,
+                    'entry_date': e.entry_date.isoformat(),
+                    'entry_type': e.entry_type,
+                    'description': e.description,
+                    'reference_type': e.reference_type,
+                    'reference_id': e.reference_id,
+                    'debit': float(e.debit),
+                    'credit': float(e.credit),
+                    'running_balance': float(running),
+                    'created_by': e.created_by.username if e.created_by else 'System',
+                    'created_at': e.created_at.isoformat(),
+                }
+            )
+        return Response({'shop_id': shop.id, 'shop_name': shop.name, 'balance': float(running), 'entries': rows})
+
+    @action(detail=True, methods=['get'])
+    def orders(self, request, pk=None):
+        shop = self.get_object()
+        from sales.serializers import OrderSerializer
+        qs = shop.orders.prefetch_related('items__product').order_by('-order_date', '-id')[:50]
+        return Response(OrderSerializer(qs, many=True).data)
+
+    @action(detail=True, methods=['get'])
+    def payments(self, request, pk=None):
+        shop = self.get_object()
+        qs = shop.payments.select_related('created_by').order_by('-payment_date', '-id')[:50]
+        return Response(
+            [
+                {
+                    'id': p.id,
+                    'payment_number': p.payment_number,
+                    'amount': float(p.amount),
+                    'payment_method': p.payment_method,
+                    'payment_date': p.payment_date.isoformat(),
+                    'reference_no': p.reference_no,
+                    'notes': p.notes,
+                    'is_advance': p.is_advance,
+                    'is_reversal': p.is_reversal,
+                    'created_by': p.created_by.username if p.created_by else 'System',
+                }
+                for p in qs
+            ]
+        )
+
+    @action(detail=True, methods=['get'])
+    def history(self, request, pk=None):
+        """Date-grouped shop history: orders, bills (deliveries), payments, and returns."""
+        shop = self.get_object()
+        events = []
+
+        for o in shop.orders.prefetch_related('items__product').order_by('-order_date', '-id')[:40]:
+            events.append({
+                'type': 'ORDER',
+                'id': o.id,
+                'date': o.order_date.isoformat(),
+                'title': o.order_number,
+                'subtitle': f'{o.status.replace("_", " ")}',
+                'amount': float(o.total_amount),
+                'status': o.status,
+                'created_by': o.created_by.username if o.created_by else 'System',
+                'items': [
+                    {'name': i.product.name, 'qty': i.ordered_qty, 'unit_type': i.unit_type, 'delivered_base': i.base_quantity_delivered, 'unit_price': float(i.unit_price), 'line_total': float(i.line_total)}
+                    for i in o.items.all()
+                ],
+            })
+
+        for d in Delivery.objects.filter(order__shop=shop).select_related('order').prefetch_related('items__order_item__product').order_by('-delivery_date', '-id')[:40]:
+            events.append({
+                'type': 'BILL',
+                'id': d.id,
+                'order_id': d.order_id,
+                'date': d.delivery_date.isoformat(),
+                'title': d.delivery_number,
+                'subtitle': f'Order {d.order.order_number} · {d.status}',
+                'amount': float(d.total_delivered_amount),
+                'status': d.status,
+                'bill': {
+                    'shop_id': shop.id,
+                    'shop_name': shop.name,
+                    'shop_phone': shop.phone,
+                    'date': d.delivery_date.isoformat(),
+                    'order_number': d.order.order_number,
+                    'delivery_number': d.delivery_number,
+                    'old_balance': 0,
+                    'delivered_items': [
+                        {'name': di.order_item.product.name, 'unit_type': di.order_item.unit_type, 'qty': di.delivered_base_qty, 'base_unit': di.order_item.product.base_unit, 'unit_price': float(di.unit_price_snapshot), 'line_total': float(di.line_total)}
+                        for di in d.items.all()
+                    ],
+                    'delivered_total': float(d.total_delivered_amount),
+                    'pending_items': [],
+                    'amount_received': 0,
+                    'payment_method': 'CASH',
+                    'new_balance': float(shop.get_outstanding_balance()),
+                },
+            })
+
+        for p in shop.payments.order_by('-payment_date', '-id')[:40]:
+            events.append({
+                'type': 'PAYMENT',
+                'id': p.id,
+                'date': p.payment_date.isoformat(),
+                'title': p.payment_number,
+                'subtitle': f'{p.payment_method}' + (' · Reversed' if p.reversals.exists() else (' · Reversal' if p.is_reversal else '')),
+                'amount': float(p.amount),
+                'is_reversal': p.is_reversal,
+            })
+
+        for r in shop.sales_returns.prefetch_related('items__product').order_by('-return_date', '-id')[:40]:
+            events.append({
+                'type': 'RETURN',
+                'id': r.id,
+                'date': r.return_date.isoformat(),
+                'title': r.return_number,
+                'subtitle': r.reason or 'Sales return',
+                'amount': float(r.total_amount),
+            })
+
+        events.sort(key=lambda e: (e['date'], e['id']), reverse=True)
+        return Response(events)
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def due_today(self, request):
+        """Shops in route order with visited progress and overdue status."""
+        today = timezone.localdate()
+        shops = Shop.objects.filter(is_active=True).select_related('route')
+        seq_map = {
+            (rs.route_id, rs.shop_id): rs.visit_sequence
+            for rs in RouteShop.objects.all()
+        }
+        items = []
+        visited_count = 0
+        overdue_count = 0
+        total_balance = Decimal('0.00')
+        for s in shops:
+            next_due, days_overdue, is_due = _compute_due_info(s)
+            bal = s.get_outstanding_balance()
+            visited_today = s.last_visit_date == today
+            if visited_today:
+                visited_count += 1
+            if days_overdue > 0:
+                overdue_count += 1
+            total_balance += bal
+            items.append(
+                {
+                    'id': s.id,
+                    'name': s.name,
+                    'place': s.place,
+                    'owner_name': s.owner_name,
+                    'phone': s.phone,
+                    'route_id': s.route_id,
+                    'route_name': s.route.name if s.route else 'Other',
+                    'visit_sequence': seq_map.get((s.route_id, s.id), 9999),
+                    'reminder_days': s.reminder_days,
+                    'outstanding_balance': float(bal),
+                    'last_visit_date': s.last_visit_date.isoformat() if s.last_visit_date else None,
+                    'last_order_date': s.last_order_date.isoformat() if s.last_order_date else None,
+                    'next_due_date': next_due.isoformat(),
+                    'days_overdue': days_overdue,
+                    'is_overdue': days_overdue > 0,
+                    'is_due': is_due,
+                    'visited_today': visited_today,
+                }
+            )
+        # Overdue first, then route order (visit_sequence)
+        items.sort(key=lambda x: (x['visited_today'], -x['days_overdue'], x['route_name'], x['visit_sequence'], x['name']))
+        if request.query_params.get('view') == 'summary':
+            return Response(
+                {
+                    'date': today.isoformat(),
+                    'total_shops': len(items),
+                    'visited_today': visited_count,
+                    'overdue_count': overdue_count,
+                    'total_balance': float(total_balance),
+                    'shops': items,
+                }
+            )
+        # Default list response returns only shops still due (not yet visited today)
+        return Response([x for x in items if x['is_due'] and not x['visited_today']])
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    @transaction.atomic
+    def quick_bill(self, request, pk=None):
+        """Single-screen Save: new or append to pending order + full/partial delivery + optional payment."""
+        shop = Shop.objects.select_for_update().get(pk=pk)
+        today = timezone.localdate()
+        old_balance = shop.get_outstanding_balance()
+
+        items_raw = request.data.get('items', [])
+        target_order_id = request.data.get('target_order_id') or None
+        amount_received = Decimal(str(request.data.get('amount_received') or '0'))
+        payment_method = request.data.get('payment_method', 'CASH')
+        notes = request.data.get('notes', '')
+
+        order = None
+        delivery = None
+        payment = None
+        delivered_total = Decimal('0.00')
+        delivered_summary = []
+        pending_summary = []
+
+        valid_items = [i for i in items_raw if int(i.get('ordered_qty', 0)) > 0]
+
+        if valid_items:
+            if target_order_id:
+                order = Order.objects.select_for_update().filter(
+                    pk=target_order_id, shop=shop
+                ).exclude(status__in=['DELIVERED', 'CANCELLED']).first()
+            if order is None:
+                order = Order.objects.create(
+                    order_number=generate_order_number(),
+                    shop=shop,
+                    route=shop.route,
+                    order_date=today,
+                    status='CONFIRMED',
+                    notes=notes,
+                    created_by=request.user,
+                    updated_by=request.user,
+                )
+
+            delivered_items_to_process = []
+            for row in valid_items:
+                product = Product.objects.filter(pk=row.get('product')).first()
+                if not product:
+                    transaction.set_rollback(True)
+                    return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
+                unit_type = row.get('unit_type', 'PIECE')
+                qty = int(row.get('ordered_qty', 0))
+                conv = product.box_conversion_qty if unit_type == 'BOX' else 1
+
+                # Support full/partial delivery via delivered_qty OR boolean deliver_now
+                if 'delivered_qty' in row and row['delivered_qty'] is not None:
+                    del_qty = max(0, min(qty, int(row['delivered_qty'])))
+                else:
+                    del_qty = qty if row.get('deliver_now', True) else 0
+                del_base_qty = del_qty * conv
+                pend_qty = qty - del_qty
+
+                custom_price = row.get('unit_price')
+                item_payload = {
+                    'product': product,
+                    'unit_type': unit_type,
+                    'ordered_qty': qty,
+                }
+                if custom_price is not None and str(custom_price) != '':
+                    item_payload['unit_price'] = Decimal(str(custom_price))
+                    if row.get('save_shop_price', True):
+                        from products.models import ShopProductPrice
+                        ShopProductPrice.objects.update_or_create(
+                            shop=shop,
+                            product=product,
+                            defaults={'selling_price': Decimal(str(custom_price)), 'updated_by': request.user},
+                        )
+
+                oi = add_item_to_order(order, item_payload)
+                if del_base_qty > 0:
+                    delivered_items_to_process.append((oi, del_qty, del_base_qty, unit_type))
+                if pend_qty > 0:
+                    pending_summary.append(
+                        {
+                            'name': product.name,
+                            'unit_type': unit_type,
+                            'qty': pend_qty,
+                            'base_qty': pend_qty * conv,
+                            'unit_price': float(oi.unit_price),
+                            'line_total': float(oi.unit_price * pend_qty * conv),
+                        }
+                    )
+
+            order.recalculate_totals()
+            shop.last_order_date = today
+
+            if delivered_items_to_process:
+                try:
+                    delivery = Delivery.objects.create(
+                        delivery_number=generate_delivery_number(),
+                        order=order,
+                        delivered_by=request.user,
+                        delivery_date=today,
+                        notes=notes,
+                        created_by=request.user,
+                    )
+                    for oi, del_qty, del_base_qty, unit_type in delivered_items_to_process:
+                        deductions = InventoryService.deduct_fefo(
+                            product=oi.product,
+                            quantity=del_base_qty,
+                            transaction_type='DELIVERY_OUT',
+                            reference_type='Delivery',
+                            reference_id=str(delivery.id),
+                            notes=f'{delivery.delivery_number} ({shop.name})',
+                            user=request.user,
+                        )
+                        line_val = Decimal('0.00')
+                        for batch, taken_qty in deductions:
+                            lt = oi.unit_price * taken_qty
+                            DeliveryItem.objects.create(
+                                delivery=delivery,
+                                order_item=oi,
+                                batch=batch,
+                                ownership_type=batch.ownership_type,
+                                delivered_base_qty=taken_qty,
+                                unit_price_snapshot=oi.unit_price,
+                                unit_cost_snapshot=batch.unit_cost,
+                                line_total=lt,
+                            )
+                            line_val += lt
+                        oi.base_quantity_delivered += del_base_qty
+                        oi.save(update_fields=['base_quantity_delivered'])
+                        delivered_total += line_val
+                        delivered_summary.append(
+                            {
+                                'name': oi.product.name,
+                                'unit_type': unit_type,
+                                'qty': del_qty,
+                                'base_qty': del_base_qty,
+                                'base_unit': oi.product.base_unit,
+                                'unit_price': float(oi.unit_price),
+                                'line_total': float(line_val),
+                            }
+                        )
+
+                    delivery.total_delivered_amount = delivered_total
+                    delivery.save(update_fields=['total_delivered_amount'])
+                    order.refresh_delivery_status()
+
+                    # ONLY delivered items add to shop's balance
+                    LedgerEntry.objects.create(
+                        shop=shop,
+                        entry_type='DELIVERED_SALE',
+                        entry_date=today,
+                        debit=delivered_total,
+                        credit=Decimal('0.00'),
+                        description=f'Bill {delivery.delivery_number} ({order.order_number})',
+                        reference_type='Delivery',
+                        reference_id=str(delivery.id),
+                        created_by=request.user,
+                    )
+                except InsufficientStockError as exc:
+                    transaction.set_rollback(True)
+                    return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if amount_received > Decimal('0.00'):
+            payment = Payment.objects.create(
+                payment_number=generate_number('PAY', Payment, 'payment_number'),
+                shop=shop,
+                amount=amount_received,
+                payment_method=payment_method if payment_method in ('CASH', 'UPI', 'BANK_TRANSFER', 'OTHER') else 'CASH',
+                payment_date=today,
+                notes=notes,
+                created_by=request.user,
+            )
+            LedgerEntry.objects.create(
+                shop=shop,
+                entry_type='PAYMENT',
+                entry_date=today,
+                debit=Decimal('0.00'),
+                credit=amount_received,
+                description=f'Payment {payment.payment_number} ({payment.payment_method})',
+                reference_type='Payment',
+                reference_id=str(payment.id),
+                created_by=request.user,
+            )
+
+        shop.last_visit_date = today
+        # Update optional reminder override
+        if 'next_visit_date' in request.data:
+            shop.next_visit_date = request.data.get('next_visit_date') or None
+        elif shop.next_visit_date and shop.next_visit_date <= today:
+            shop.next_visit_date = None
+        if request.data.get('reminder_days'):
+            shop.reminder_days = int(request.data['reminder_days'])
+        shop.save(update_fields=['last_visit_date', 'last_order_date', 'next_visit_date', 'reminder_days', 'updated_at'])
+
+        new_balance = shop.get_outstanding_balance()
+        log_audit(
+            user=request.user,
+            action='CREATE',
+            entity_type='QuickBill',
+            entity_id=order.id if order else (payment.id if payment else shop.id),
+            summary=f'Quick bill {shop.name}: Delivered ₹{delivered_total}, Received ₹{amount_received}',
+            request=request,
+        )
+        return Response(
+            {
+                'shop_id': shop.id,
+                'shop_name': shop.name,
+                'shop_phone': shop.phone,
+                'date': today.isoformat(),
+                'order_number': order.order_number if order else None,
+                'order_status': order.status if order else None,
+                'delivery_number': delivery.delivery_number if delivery else None,
+                'payment_number': payment.payment_number if payment else None,
+                'old_balance': float(old_balance),
+                'delivered_items': delivered_summary,
+                'delivered_total': float(delivered_total),
+                'pending_items': pending_summary,
+                'amount_received': float(amount_received),
+                'payment_method': payment_method if payment else None,
+                'new_balance': float(new_balance),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def bill_pdf(self, request, pk=None):
+        """Generate a clean MY SYNERGY branded PDF bill using the uploaded invoice header."""
+        import io
+        from pathlib import Path
+        from django.conf import settings
+        from django.http import HttpResponse
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+        shop = self.get_object()
+        bill = request.data or {}
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=32, rightMargin=32, topMargin=20, bottomMargin=32)
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle('T', parent=styles['Title'], textColor=colors.HexColor('#0f3d2e'), fontSize=20)
+        sub_style = ParagraphStyle('S', parent=styles['Normal'], textColor=colors.HexColor('#475569'), fontSize=10)
+
+        elements = []
+        header_img_path = Path(settings.BASE_DIR) / 'assets' / 'invoice_header.png'
+        if header_img_path.exists():
+            # Preserve aspect ratio across printable width (A4 width 595 - 64 margins = 531 pt)
+            from PIL import Image as PILImage
+            with PILImage.open(header_img_path) as pim:
+                w, h = pim.size
+            target_w = 500
+            target_h = target_w * (h / w)
+            img = RLImage(str(header_img_path), width=target_w, height=target_h)
+            img.hAlign = 'CENTER'
+            elements.append(img)
+            elements.append(Spacer(1, 8))
+        else:
+            elements.append(Paragraph(settings.BUSINESS_NAME or 'MY SYNERGY', title_style))
+            elements.append(Paragraph(f"{settings.BUSINESS_ADDRESS} | GSTIN {settings.BUSINESS_GSTIN}", sub_style))
+            elements.append(Spacer(1, 12))
+
+        elements.extend([
+            Paragraph(f'<b>Shop:</b> {shop.name} ({shop.place})', styles['Normal']),
+            Paragraph(f'<b>Phone:</b> {shop.phone} &nbsp;&nbsp; <b>Date:</b> {bill.get("date") or timezone.localdate().isoformat()}', styles['Normal']),
+        ])
+        if bill.get('order_number'):
+            elements.append(Paragraph(f'<b>Order:</b> {bill.get("order_number")} &nbsp;&nbsp; <b>Bill:</b> {bill.get("delivery_number") or "—"}', styles['Normal']))
+        elements.append(Spacer(1, 14))
+
+        rows = [['Item', 'Unit', 'Qty', 'Rate (Rs)', 'Total (Rs)']]
+        for item in bill.get('delivered_items', []):
+            rows.append([
+                item.get('name', ''),
+                item.get('unit_type', 'PIECE'),
+                str(item.get('qty', 0)),
+                f"{float(item.get('unit_price', 0)):.2f}",
+                f"{float(item.get('line_total', 0)):.2f}",
+            ])
+        if len(rows) > 1:
+            t = Table(rows, colWidths=[230, 65, 50, 80, 90])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f3d2e')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 9),
+                ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            elements.append(t)
+            elements.append(Spacer(1, 14))
+
+        summary = [
+            ['Old Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
+            ['Delivered Total', f"+ Rs {float(bill.get('delivered_total', 0)):.2f}"],
+            [f"Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
+            ['New Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
+        ]
+        st = Table(summary, colWidths=[375, 140])
+        st.setStyle(TableStyle([
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('FONTNAME', (0, 3), (-1, 3), 'Helvetica-Bold'),
+            ('TEXTCOLOR', (0, 3), (-1, 3), colors.HexColor('#0f3d2e')),
+            ('LINEABOVE', (0, 3), (-1, 3), 1, colors.HexColor('#b88c2e')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        elements.append(st)
+
+        pending = bill.get('pending_items', [])
+        if pending:
+            elements.append(Spacer(1, 14))
+            elements.append(Paragraph('<b>Pending Items (not billed yet):</b>', styles['Normal']))
+            for p in pending:
+                elements.append(Paragraph(f"- {p.get('name')} ({p.get('qty')} {p.get('unit_type', 'pc')})", sub_style))
+
+        doc.build(elements)
+        buf.seek(0)
+        resp = HttpResponse(buf.getvalue(), content_type='application/pdf')
+        resp['Content-Disposition'] = f'attachment; filename="bill_{shop.id}_{timezone.localdate().isoformat()}.pdf"'
+        return resp
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def sync_snapshot(self, request):
+        """Lightweight snapshot for offline IndexedDB caching."""
+        shops = Shop.objects.filter(is_active=True).select_related('route')
+        return Response(
+            [
+                {
+                    'id': s.id,
+                    'name': s.name,
+                    'place': s.place,
+                    'phone': s.phone,
+                    'owner_name': s.owner_name,
+                    'route': s.route_id,
+                    'route_name': s.route.name if s.route else '',
+                    'outstanding_balance': float(s.get_outstanding_balance()),
+                    'last_visit_date': s.last_visit_date.isoformat() if s.last_visit_date else None,
+                    'last_order_date': s.last_order_date.isoformat() if s.last_order_date else None,
+                }
+                for s in shops
+            ]
+        )

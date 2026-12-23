@@ -1,0 +1,582 @@
+import React, { useEffect, useState } from 'react';
+import { Plus, AlertTriangle, Clock, Search, PackagePlus } from 'lucide-react';
+import { api, extractErrorMessage } from '../lib/api';
+import { useToast } from '../context/ToastContext';
+import { formatCurrency, formatDate, todayISO } from '../lib/format';
+import { Badge, Modal, SkeletonRows } from '../components/UI';
+
+export default function SimpleStockPage() {
+  const { notify } = useToast();
+  const [tab, setTab] = useState('stock'); // stock | batches | purchases | summary
+  const [dateSummary, setDateSummary] = useState(null);
+  const [sumStart, setSumStart] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [sumEnd, setSumEnd] = useState(todayISO());
+  const [summary, setSummary] = useState(null);
+  const [batches, setBatches] = useState([]);
+  const [ownershipFilter, setOwnershipFilter] = useState('');
+  const [wholesale, setWholesale] = useState([]);
+  const [consignments, setConsignments] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  // Quick Add Stock modal
+  const [addProd, setAddProd] = useState(null);
+  const [addQty, setAddQty] = useState('1');
+  const [addUnit, setAddUnit] = useState('PIECE');
+
+  // Purchase modals (Wholesale / Consignment)
+  const [showWholesale, setShowWholesale] = useState(false);
+  const [showConsignment, setShowConsignment] = useState(false);
+  const [showSupplier, setShowSupplier] = useState(false);
+  const [supForm, setSupForm] = useState({ name: '', phone: '' });
+
+  const [wsForm, setWsForm] = useState({
+    supplier: '', invoice_number: '', purchase_date: todayISO(), paid_amount: '0',
+    product: '', batch_number: '', expiry_date: '', unit_type: 'PIECE', quantity: '10', purchase_price: '',
+  });
+  const [cgForm, setCgForm] = useState({
+    supplier: '', receipt_number: '', received_date: todayISO(),
+    product: '', batch_number: '', expiry_date: '', received_qty: '10', unit_cost: '',
+  });
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const bParams = ownershipFilter ? `&ownership_type=${ownershipFilter}` : '';
+      const [sumRes, bRes, wRes, cRes, sRes, dsRes] = await Promise.all([
+        api.get('/inventory/batches/summary/'),
+        api.get(`/inventory/batches/?page_size=200&in_stock=1${bParams}`),
+        api.get('/purchases/wholesale/?page_size=50'),
+        api.get('/purchases/consignments/?page_size=50'),
+        api.get('/purchases/suppliers/?page_size=100'),
+        api.get(`/inventory/batches/date_summary/?start_date=${sumStart}&end_date=${sumEnd}`),
+      ]);
+      setSummary(sumRes.data);
+      setBatches(bRes.data.results || bRes.data);
+      setWholesale(wRes.data.results || wRes.data);
+      setConsignments(cRes.data.results || cRes.data);
+      setSuppliers(sRes.data.results || sRes.data);
+      setDateSummary(dsRes.data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, [ownershipFilter, sumStart, sumEnd]);
+
+  const products = (summary?.products || []).filter((p) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+  });
+
+  const handleQuickAdd = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/inventory/batches/quick_add/', {
+        product: addProd.id,
+        unit_type: addUnit,
+        quantity: Number(addQty),
+      });
+      notify(`Added stock for ${addProd.name}`);
+      setAddProd(null);
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleAddSupplier = async (e) => {
+    e.preventDefault();
+    try {
+      const { data } = await api.post('/purchases/suppliers/', supForm);
+      notify('Supplier added');
+      setShowSupplier(false);
+      setSupForm({ name: '', phone: '' });
+      setWsForm((prev) => ({ ...prev, supplier: String(data.id) }));
+      setCgForm((prev) => ({ ...prev, supplier: String(data.id) }));
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const submitWholesale = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/purchases/wholesale/', {
+        supplier: Number(wsForm.supplier),
+        invoice_number: wsForm.invoice_number,
+        purchase_date: wsForm.purchase_date,
+        paid_amount: Number(wsForm.paid_amount || 0),
+        items: [{
+          product: Number(wsForm.product),
+          batch_number: wsForm.batch_number || 'STOCK',
+          expiry_date: wsForm.expiry_date || null,
+          unit_type: wsForm.unit_type,
+          quantity: Number(wsForm.quantity),
+          purchase_price: Number(wsForm.purchase_price || 0),
+        }],
+      });
+      notify('Wholesale purchase saved (Owned stock added)');
+      setShowWholesale(false);
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const submitConsignment = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/purchases/consignments/', {
+        supplier: Number(cgForm.supplier),
+        receipt_number: cgForm.receipt_number,
+        received_date: cgForm.received_date,
+        items: [{
+          product: Number(cgForm.product),
+          batch_number: cgForm.batch_number || 'CONS',
+          expiry_date: cgForm.expiry_date || null,
+          received_qty: Number(cgForm.received_qty),
+          unit_cost: Number(cgForm.unit_cost || 0),
+        }],
+      });
+      notify('Consignment saved (kept separate from Owned stock)');
+      setShowConsignment(false);
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Deep Green Summary Card */}
+      <div className="rounded-2xl bg-brand-800 p-5 text-white shadow-card">
+        <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">Stock & Purchases</p>
+        <div className="mt-2 grid grid-cols-3 gap-3">
+          <div>
+            <p className="text-2xl font-bold">{summary?.total_owned_units ?? 0}</p>
+            <p className="text-[11px] text-brand-200">Owned</p>
+          </div>
+          <div>
+            <p className="text-2xl font-bold text-gold-200">{summary?.total_consignment_units ?? 0}</p>
+            <p className="text-[11px] text-brand-200">Consignment</p>
+          </div>
+          <div>
+            <p className="text-2xl font-bold">{summary?.total_pending_units ?? 0}</p>
+            <p className="text-[11px] text-brand-200">Pending</p>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {(summary?.low_stock_count ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 font-semibold text-amber-100">
+              <AlertTriangle className="h-3.5 w-3.5" /> {summary.low_stock_count} low stock
+            </span>
+          )}
+          {(summary?.near_expiry_count ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-400/20 px-2.5 py-0.5 font-semibold text-rose-100">
+              <Clock className="h-3.5 w-3.5" /> {summary.near_expiry_count} near expiry
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-white p-1.5 shadow-card">
+        {[
+          { id: 'stock', label: 'Current' },
+          { id: 'batches', label: 'Batches' },
+          { id: 'purchases', label: 'Buy' },
+          { id: 'summary', label: 'Summary' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`rounded-xl py-2.5 text-sm font-bold transition ${
+              tab === t.id ? 'bg-brand-800 text-white' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <SkeletonRows rows={5} />
+      ) : tab === 'stock' ? (
+        <div className="space-y-3">
+          <div className="relative">
+            <Search className="absolute left-3.5 top-3.5 h-5 w-5 text-slate-400" />
+            <input
+              className="input py-3 pl-11 text-base"
+              placeholder="Search product..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="space-y-2.5">
+            {products.map((p) => (
+              <div
+                key={p.id}
+                className={`card flex items-center justify-between gap-3 p-4 ${
+                  p.is_low_stock ? 'border-amber-300 bg-amber-50/40' : ''
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-base font-bold text-slate-900">{p.name}</p>
+                    {p.is_low_stock && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                        Low
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Owned: <strong>{p.owned_stock}</strong>
+                    {' · '}Cons: <strong>{p.consignment_stock}</strong>
+                    {p.pending_qty > 0 && (
+                      <span className="text-gold-700"> · Pending: <strong>{p.pending_qty}</strong></span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddProd(p);
+                    setAddUnit(p.box_conversion_qty > 1 ? 'BOX' : 'PIECE');
+                    setAddQty('1');
+                  }}
+                  className="btn-primary shrink-0 px-3.5 py-2.5 text-xs font-bold"
+                >
+                  <Plus className="h-4 w-4" /> Add
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : tab === 'batches' ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: '', label: 'All' },
+              { id: 'OWNED', label: 'Owned' },
+              { id: 'CONSIGNMENT', label: 'Consignment' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setOwnershipFilter(f.id)}
+                className={`rounded-xl py-2 text-xs font-bold ${
+                  ownershipFilter === f.id ? 'bg-brand-800 text-white' : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {!batches.length ? (
+            <div className="card p-8 text-center text-sm text-slate-500">
+              No stock batches yet. Add stock via Wholesale or Consignment purchase.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {batches.map((b) => {
+                const nearExp = b.days_to_expiry !== null && b.days_to_expiry <= 60;
+                return (
+                  <div
+                    key={b.id}
+                    className={`card flex items-center justify-between gap-3 p-4 ${
+                      nearExp ? 'border-rose-300 bg-rose-50/40' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-slate-900">{b.product_name}</p>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Batch: <strong>{b.batch_number}</strong>
+                        {b.expiry_date && (
+                          <span className={nearExp ? 'font-bold text-rose-700' : ''}>
+                            {' · '}Exp: {formatDate(b.expiry_date)} ({b.days_to_expiry}d)
+                          </span>
+                        )}
+                      </p>
+                      <div className="mt-1">
+                        <Badge label={b.ownership_type} />
+                      </div>
+                    </div>
+                    <p className="shrink-0 text-lg font-bold text-brand-900">
+                      {b.quantity_available} <span className="text-xs font-medium text-slate-500">{b.base_unit}</span>
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : tab === 'summary' ? (
+        <div className="space-y-3">
+          <div className="card grid grid-cols-2 gap-2.5 p-3">
+            <div>
+              <label className="label">From</label>
+              <input type="date" className="input py-2 text-xs" value={sumStart} onChange={(e) => setSumStart(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">To</label>
+              <input type="date" className="input py-2 text-xs" value={sumEnd} onChange={(e) => setSumEnd(e.target.value)} />
+            </div>
+          </div>
+
+          {dateSummary && (
+            <div className="space-y-2.5">
+              <div className="card p-4">
+                <p className="text-xs font-bold uppercase text-brand-800">Owned Stock in Hand</p>
+                <p className="mt-1 text-lg font-bold text-slate-900">{dateSummary.owned.qty} units</p>
+                <p className="text-xs text-slate-600">
+                  Cost: <strong>{formatCurrency(dateSummary.owned.cost_value)}</strong> · Selling: <strong>{formatCurrency(dateSummary.owned.selling_value)}</strong>
+                </p>
+              </div>
+              <div className="card p-4">
+                <p className="text-xs font-bold uppercase text-gold-700">Consignment Stock in Hand</p>
+                <p className="mt-1 text-lg font-bold text-slate-900">{dateSummary.consignment.qty} units</p>
+                <p className="text-xs text-slate-600">
+                  Cost: <strong>{formatCurrency(dateSummary.consignment.cost_value)}</strong> · Selling: <strong>{formatCurrency(dateSummary.consignment.selling_value)}</strong>
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="card p-3.5">
+                  <p className="text-xs text-slate-500">Sold</p>
+                  <p className="text-base font-bold text-brand-800">{dateSummary.sold.qty} units</p>
+                  <p className="text-xs font-semibold text-slate-600">{formatCurrency(dateSummary.sold.amount)}</p>
+                </div>
+                <div className="card p-3.5">
+                  <p className="text-xs text-slate-500">Returned (Good)</p>
+                  <p className="text-base font-bold text-emerald-700">{dateSummary.returned.qty} units</p>
+                  <p className="text-xs font-semibold text-slate-600">{formatCurrency(dateSummary.returned.value)}</p>
+                </div>
+                <div className="card p-3.5">
+                  <p className="text-xs text-slate-500">Damaged</p>
+                  <p className="text-base font-bold text-amber-700">{dateSummary.damaged.qty} units</p>
+                  <p className="text-xs font-semibold text-slate-600">{formatCurrency(dateSummary.damaged.value)}</p>
+                </div>
+                <div className="card p-3.5">
+                  <p className="text-xs text-slate-500">Expired</p>
+                  <p className="text-base font-bold text-rose-700">{dateSummary.expired.qty} units</p>
+                  <p className="text-xs font-semibold text-slate-600">{formatCurrency(dateSummary.expired.value)}</p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2.5">
+            <button type="button" onClick={() => setShowWholesale(true)} className="btn-primary py-3.5 text-sm font-bold">
+              <PackagePlus className="h-4 w-4" /> Wholesale
+            </button>
+            <button type="button" onClick={() => setShowConsignment(true)} className="btn-gold py-3.5 text-sm font-bold">
+              <PackagePlus className="h-4 w-4" /> Consignment
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-brand-800">Wholesale Purchases (Owned)</h3>
+            {wholesale.map((w) => (
+              <div key={w.id} className="card flex items-center justify-between p-4">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">{w.supplier_name}</p>
+                  <p className="text-xs text-slate-500">{w.invoice_number} · {formatDate(w.purchase_date)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-bold text-brand-900">{formatCurrency(w.total_amount)}</p>
+                  <Badge label={w.payment_status} />
+                </div>
+              </div>
+            ))}
+            {!wholesale.length && <p className="py-3 text-center text-xs text-slate-400">No wholesale purchases yet.</p>}
+          </div>
+
+          <div className="space-y-2.5">
+            <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-gold-700">Consignment Receipts</h3>
+            {consignments.map((c) => (
+              <div key={c.id} className="card p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{c.supplier_name}</p>
+                    <p className="text-xs text-slate-500">{c.receipt_number} · {formatDate(c.received_date)}</p>
+                  </div>
+                  <Badge label={c.status} />
+                </div>
+                <div className="mt-2 space-y-1 text-xs text-slate-600">
+                  {(c.items || []).map((i) => (
+                    <p key={i.id}>
+                      {i.product_name} ({i.batch_number}) — Sold: {i.sold_qty} · Unsold: <strong>{i.unsold_qty}</strong>
+                    </p>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!consignments.length && <p className="py-3 text-center text-xs text-slate-400">No consignment receipts yet.</p>}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Add Stock Modal */}
+      <Modal open={Boolean(addProd)} onClose={() => setAddProd(null)} title={addProd ? `Add Stock: ${addProd.name}` : 'Add Stock'}>
+        <form onSubmit={handleQuickAdd} className="space-y-4">
+          {addProd?.box_conversion_qty > 1 && (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setAddUnit('PIECE')} className={`rounded-xl py-2.5 text-sm font-bold ${addUnit === 'PIECE' ? 'bg-brand-800 text-white' : 'bg-slate-100'}`}>
+                {addProd.base_unit}
+              </button>
+              <button type="button" onClick={() => setAddUnit('BOX')} className={`rounded-xl py-2.5 text-sm font-bold ${addUnit === 'BOX' ? 'bg-brand-800 text-white' : 'bg-slate-100'}`}>
+                Box (×{addProd.box_conversion_qty})
+              </button>
+            </div>
+          )}
+          <div>
+            <label className="label">Quantity</label>
+            <input type="number" inputMode="numeric" min="1" required autoFocus className="input py-3 text-2xl font-bold" value={addQty} onChange={(e) => setAddQty(e.target.value)} />
+          </div>
+          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Add Stock</button>
+        </form>
+      </Modal>
+
+      {/* Wholesale Modal */}
+      <Modal open={showWholesale} onClose={() => setShowWholesale(false)} title="Wholesale Purchase (Owned)">
+        <form onSubmit={submitWholesale} className="space-y-3">
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="label mb-0">Supplier *</label>
+              <button type="button" onClick={() => setShowSupplier(true)} className="text-xs font-bold text-brand-700 hover:underline">+ New Supplier</button>
+            </div>
+            <select className="input" required value={wsForm.supplier} onChange={(e) => setWsForm({ ...wsForm, supplier: e.target.value })}>
+              <option value="">Select supplier...</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Invoice # *</label>
+              <input className="input" required value={wsForm.invoice_number} onChange={(e) => setWsForm({ ...wsForm, invoice_number: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Date</label>
+              <input type="date" className="input" value={wsForm.purchase_date} onChange={(e) => setWsForm({ ...wsForm, purchase_date: e.target.value })} />
+            </div>
+          </div>
+          <div>
+            <label className="label">Product *</label>
+            <select className="input" required value={wsForm.product} onChange={(e) => setWsForm({ ...wsForm, product: e.target.value })}>
+              <option value="">Select product...</option>
+              {(summary?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Batch # *</label>
+              <input className="input" required value={wsForm.batch_number} onChange={(e) => setWsForm({ ...wsForm, batch_number: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Expiry Date</label>
+              <input type="date" className="input" value={wsForm.expiry_date} onChange={(e) => setWsForm({ ...wsForm, expiry_date: e.target.value })} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Quantity *</label>
+              <input type="number" min="1" required className="input" value={wsForm.quantity} onChange={(e) => setWsForm({ ...wsForm, quantity: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Purchase Price (₹) *</label>
+              <input type="number" step="0.01" required className="input" value={wsForm.purchase_price} onChange={(e) => setWsForm({ ...wsForm, purchase_price: e.target.value })} />
+            </div>
+          </div>
+          <div>
+            <label className="label">Paid Amount (₹)</label>
+            <input type="number" step="0.01" className="input" value={wsForm.paid_amount} onChange={(e) => setWsForm({ ...wsForm, paid_amount: e.target.value })} />
+          </div>
+          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Wholesale</button>
+        </form>
+      </Modal>
+
+      {/* Consignment Modal */}
+      <Modal open={showConsignment} onClose={() => setShowConsignment(false)} title="Consignment Receipt">
+        <form onSubmit={submitConsignment} className="space-y-3">
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="label mb-0">Supplier *</label>
+              <button type="button" onClick={() => setShowSupplier(true)} className="text-xs font-bold text-brand-700 hover:underline">+ New Supplier</button>
+            </div>
+            <select className="input" required value={cgForm.supplier} onChange={(e) => setCgForm({ ...cgForm, supplier: e.target.value })}>
+              <option value="">Select supplier...</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Receipt # *</label>
+              <input className="input" required value={cgForm.receipt_number} onChange={(e) => setCgForm({ ...cgForm, receipt_number: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Date</label>
+              <input type="date" className="input" value={cgForm.received_date} onChange={(e) => setCgForm({ ...cgForm, received_date: e.target.value })} />
+            </div>
+          </div>
+          <div>
+            <label className="label">Product *</label>
+            <select className="input" required value={cgForm.product} onChange={(e) => setCgForm({ ...cgForm, product: e.target.value })}>
+              <option value="">Select product...</option>
+              {(summary?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Batch # *</label>
+              <input className="input" required value={cgForm.batch_number} onChange={(e) => setCgForm({ ...cgForm, batch_number: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Expiry Date</label>
+              <input type="date" className="input" value={cgForm.expiry_date} onChange={(e) => setCgForm({ ...cgForm, expiry_date: e.target.value })} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">Received Qty *</label>
+              <input type="number" min="1" required className="input" value={cgForm.received_qty} onChange={(e) => setCgForm({ ...cgForm, received_qty: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Unit Cost (₹)</label>
+              <input type="number" step="0.01" className="input" value={cgForm.unit_cost} onChange={(e) => setCgForm({ ...cgForm, unit_cost: e.target.value })} />
+            </div>
+          </div>
+          <button type="submit" className="btn-gold w-full py-3.5 text-base font-bold">Save Consignment</button>
+        </form>
+      </Modal>
+
+      {/* Quick Supplier Modal */}
+      <Modal open={showSupplier} onClose={() => setShowSupplier(false)} title="Add Supplier">
+        <form onSubmit={handleAddSupplier} className="space-y-3">
+          <div>
+            <label className="label">Supplier Name *</label>
+            <input className="input" required value={supForm.name} onChange={(e) => setSupForm({ ...supForm, name: e.target.value })} />
+          </div>
+          <div>
+            <label className="label">Phone</label>
+            <input className="input" inputMode="tel" value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} />
+          </div>
+          <button type="submit" className="btn-primary w-full py-3 font-bold">Save Supplier</button>
+        </form>
+      </Modal>
+    </div>
+  );
+}
