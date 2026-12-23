@@ -1,7 +1,7 @@
 import os
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 
@@ -78,15 +78,23 @@ USE_SQLITE = os.getenv('USE_SQLITE', 'True').lower() in ('1', 'true', 'yes')
 
 if DATABASE_URL:
     parsed = urlparse(DATABASE_URL)
+    query_params = parse_qs(parsed.query)
+    allowed_db_opts = {
+        'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslcrl',
+        'connect_timeout', 'channel_binding', 'target_session_attrs', 'application_name',
+    }
+    db_options = {k: v[-1] for k, v in query_params.items() if k in allowed_db_opts and v}
+    db_conn_max_age = int(os.getenv('DB_CONN_MAX_AGE', '0' if os.getenv('VERCEL') else '60'))
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': parsed.path.lstrip('/'),
-            'USER': parsed.username or '',
-            'PASSWORD': parsed.password or '',
+            'NAME': unquote(parsed.path.lstrip('/')),
+            'USER': unquote(parsed.username or ''),
+            'PASSWORD': unquote(parsed.password or ''),
             'HOST': parsed.hostname or 'localhost',
             'PORT': str(parsed.port or 5432),
-            'CONN_MAX_AGE': 60,
+            'CONN_MAX_AGE': db_conn_max_age,
+            **({'OPTIONS': db_options} if db_options else {}),
         }
     }
 elif not USE_SQLITE:
@@ -167,14 +175,21 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-# CORS
+# CORS & CSRF
 CORS_ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173',
     ).split(',') if o.strip()
 ]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r'^https://.*\.vercel\.app$',
+]
 CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+    'https://*.vercel.app',
+    *CORS_ALLOWED_ORIGINS,
+]))
 
 # Backup & Retention
 BACKUP_DIR = Path(os.getenv('BACKUP_DIR', str(BASE_DIR / 'backups')))

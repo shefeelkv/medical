@@ -1,6 +1,11 @@
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://backend-nine-theta-p8is0j0gvs.vercel.app/api'
+    : '/api')
+).replace(/\/+$/, '');
 
 export const api = axios.create({
   baseURL: API_BASE,
