@@ -86,7 +86,7 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             # Break self-referencing PROTECT links on payment reversals first.
-            Payment.objects.filter(reverses__isnull=False).delete()
+            Payment.objects.filter(reverses_payment__isnull=False).delete()
             for model in DELETE_ORDER:
                 if model is Payment:
                     Payment.objects.all().delete()
