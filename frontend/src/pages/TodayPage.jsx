@@ -845,8 +845,8 @@ export default function TodayPage() {
         <form onSubmit={saveReminder} className="space-y-4">
           <div>
             <label className="label">ഓരോ എത്ര ദിവസം കൂടുമ്പോഴും? (Recurring Days)</label>
-            <div className="mb-2 grid grid-cols-5 gap-1.5">
-              {['3', '7', '14', '26', '30'].map((d) => (
+            <div className="mb-2 grid grid-cols-6 gap-1.5">
+              {['1', '3', '7', '14', '26', '30'].map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -855,7 +855,7 @@ export default function TodayPage() {
                     remDays === d && !remDate ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
                   }`}
                 >
-                  {d}d
+                  {d === '1' ? 'Daily' : `${d}d`}
                 </button>
               ))}
             </div>
@@ -866,27 +866,33 @@ export default function TodayPage() {
               required
               className="input py-2.5 text-base"
               value={remDays}
-              onChange={(e) => setRemDays(e.target.value)}
+              onChange={(e) => { setRemDays(e.target.value); setRemDate(''); }}
             />
           </div>
-          <div>
-            <label className="label">അല്ലെങ്കിൽ പ്രത്യേക തീയതി (Optional Exact Date)</label>
-            <input
-              type="date"
-              className="input py-2.5 text-base"
-              value={remDate}
-              onChange={(e) => setRemDate(e.target.value)}
-            />
-            {remDate && (
-              <button
-                type="button"
-                onClick={() => setRemDate('')}
-                className="mt-1 text-xs font-semibold text-brand-700 hover:underline"
-              >
-                Clear exact date (use every {remDays || 26} days)
-              </button>
-            )}
-          </div>
+          {String(remDays).trim() !== '1' ? (
+            <div>
+              <label className="label">അല്ലെങ്കിൽ പ്രത്യേക തീയതി (Optional Exact Date)</label>
+              <input
+                type="date"
+                className="input py-2.5 text-base"
+                value={remDate}
+                onChange={(e) => setRemDate(e.target.value)}
+              />
+              {remDate && (
+                <button
+                  type="button"
+                  onClick={() => setRemDate('')}
+                  className="mt-1 text-xs font-semibold text-brand-700 hover:underline"
+                >
+                  Clear exact date (use every {remDays || 26} days)
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              ദിവസവും (Every day) · പ്രത്യേക date ആവശ്യമില്ല.
+            </p>
+          )}
           <button
             type="submit"
             disabled={savingRem}

@@ -1819,21 +1819,23 @@ export default function SimpleShopScreen() {
       {/* Reminder Modal */}
       <Modal open={showReminderModal} onClose={() => !saving && setShowReminderModal(false)} title="അടുത്ത visit reminder">
         <form onSubmit={saveReminder} className="space-y-4">
-          <div className="grid grid-cols-4 gap-2">
-            {['7', '14', '26', '30'].map((d) => (
+          <div className="grid grid-cols-5 gap-1.5">
+            {['1', '7', '14', '26', '30'].map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => { setRemDays(d); setRemDate(''); }}
-                className={`rounded-xl py-2.5 text-sm font-bold ${
+                className={`rounded-xl py-2.5 text-xs font-bold ${
                   remDays === d && !remDate ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
-                {d}d
+                {d === '1' ? 'Daily' : `${d}d`}
               </button>
             ))}
           </div>
-          <input type="date" className="input py-2.5 text-base" value={remDate} onChange={(ev) => setRemDate(ev.target.value)} />
+          {String(remDays).trim() !== '1' && (
+            <input type="date" className="input py-2.5 text-base" value={remDate} onChange={(ev) => setRemDate(ev.target.value)} />
+          )}
           <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
             {saving ? 'Saving...' : 'Save'}
           </button>
