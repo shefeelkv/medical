@@ -1388,8 +1388,37 @@ export default function SimpleShopScreen() {
       </Modal>
 
       {/* Collect Payment Modal (without new order) */}
-      <Modal open={showPayModal} onClose={() => !saving && setShowPayModal(false)} title="Collect payment">
+      <Modal
+        open={showPayModal}
+        onClose={() => !saving && setShowPayModal(false)}
+        title="Collect payment"
+        subtitle={shop?.name || ''}
+      >
         <form onSubmit={handleCollectPayment} className="space-y-3">
+          <div
+            className={`rounded-xl border p-3.5 text-center ${
+              oldBalance > 0
+                ? 'border-rose-200 bg-rose-50/70'
+                : oldBalance < 0
+                  ? 'border-emerald-200 bg-emerald-50/70'
+                  : 'border-slate-200 bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+              {oldBalance > 0
+                ? 'പഴയ ബാക്കി · Old Balance'
+                : oldBalance < 0
+                  ? 'Advance Balance'
+                  : 'ബാക്കി ഒന്നുമില്ല · Balance'}
+            </p>
+            <p
+              className={`mt-0.5 text-2xl font-bold ${
+                oldBalance > 0 ? 'text-rose-600' : oldBalance < 0 ? 'text-emerald-700' : 'text-slate-700'
+              }`}
+            >
+              {money(Math.abs(oldBalance))}
+            </p>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {[
               { id: 'CASH', label: 'Cash' },
@@ -1420,6 +1449,19 @@ export default function SimpleShopScreen() {
             value={payForm.amount}
             onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
           />
+          {Number(payForm.amount) > 0 && (
+            <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
+              <span className="font-semibold text-slate-600">പുതിയ ബാക്കി</span>
+              <span
+                className={`font-bold ${
+                  oldBalance - Number(payForm.amount) > 0 ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {money(oldBalance - Number(payForm.amount))}
+                {oldBalance > 0 && oldBalance - Number(payForm.amount) <= 0 ? ' (Cleared)' : ''}
+              </span>
+            </div>
+          )}
           <input
             type="text"
             placeholder="Note (optional, e.g. Credit cleared)"
