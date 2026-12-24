@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Truck, CheckCircle2 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
-import { readCache, writeCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, EmptyState, Modal, PageHeader } from '../components/UI';
@@ -12,32 +12,47 @@ export default function DeliveriesPage() {
   const { notify } = useToast();
   const [pendingOrders, setPendingOrders] = useState(() => readCache('deliveries_pending') || []);
   const [deliveries, setDeliveries] = useState(() => readCache('deliveries_recent') || []);
+  const [products, setProducts] = useState(() => readCache('sync_products') || []);
   const [activeOrder, setActiveOrder] = useState(null);
   const [qtyMap, setQtyMap] = useState({});
   const [deliveryDate, setDeliveryDate] = useState(todayISO());
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
-    const [oRes, dRes] = await Promise.all([
-      api.get('/orders/?pending=1&page_size=100'),
-      api.get('/deliveries/?page_size=50'),
-    ]);
-    const orders = (oRes.data.results || oRes.data).filter(
-      (o) =>
-        ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
-        (o.total_pending_base || 0) > 0
-    );
-    const delList = dRes.data.results || dRes.data;
-    setPendingOrders(orders);
-    setDeliveries(delList);
-    writeCache('deliveries_pending', orders);
-    writeCache('deliveries_recent', delList);
+  const productStockMap = useMemo(() => {
+    const map = {};
+    for (const p of products) map[Number(p.id)] = Number(p.available_stock || 0);
+    return map;
+  }, [products]);
 
-    const paramOrder = searchParams.get('order');
-    if (paramOrder) {
-      const found = orders.find((x) => String(x.id) === String(paramOrder));
-      if (found) openDeliverModal(found);
+  const load = async () => {
+    try {
+      const [oRes, dRes, snapRes] = await Promise.all([
+        api.get('/orders/?pending=1&page_size=100'),
+        api.get('/deliveries/?page_size=50'),
+        api.get('/products/sync_snapshot/'),
+      ]);
+      const orders = (oRes.data.results || oRes.data).filter(
+        (o) =>
+          ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
+          (o.total_pending_base || 0) > 0
+      );
+      const delList = dRes.data.results || dRes.data;
+      const prodList = snapRes.data?.products || [];
+      setPendingOrders(orders);
+      setDeliveries(delList);
+      setProducts(prodList);
+      writeCache('deliveries_pending', orders);
+      writeCache('deliveries_recent', delList);
+      writeCache('sync_products', prodList);
+
+      const paramOrder = searchParams.get('order');
+      if (paramOrder) {
+        const found = orders.find((x) => String(x.id) === String(paramOrder));
+        if (found) openDeliverModal(found, prodList);
+      }
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
     }
   };
 
@@ -45,11 +60,15 @@ export default function DeliveriesPage() {
     load();
   }, []);
 
-  const openDeliverModal = (order) => {
+  const openDeliverModal = (order, prodList = products) => {
+    const stockLookup = {};
+    for (const p of prodList) stockLookup[Number(p.id)] = Number(p.available_stock || 0);
     setActiveOrder(order);
     const initial = {};
     for (const item of order.items || []) {
-      initial[item.id] = item.base_quantity_pending;
+      const pend = Number(item.base_quantity_pending || 0);
+      const avail = stockLookup[Number(item.product)];
+      initial[item.id] = avail === undefined ? pend : Math.min(pend, Math.max(0, avail));
     }
     setQtyMap(initial);
     setNotes('');
@@ -57,12 +76,16 @@ export default function DeliveriesPage() {
 
   const handleDeliver = async (e) => {
     e.preventDefault();
-    if (!activeOrder) return;
+    if (!activeOrder || submitting) return;
+    const items = Object.entries(qtyMap)
+      .filter(([, q]) => Number(q) > 0)
+      .map(([oiId, q]) => ({ order_item: Number(oiId), delivered_base_qty: Number(q) }));
+    if (!items.length) {
+      notify('Enter at least 1 quantity to deliver', 'error');
+      return;
+    }
     setSubmitting(true);
     try {
-      const items = Object.entries(qtyMap)
-        .filter(([, q]) => Number(q) > 0)
-        .map(([oiId, q]) => ({ order_item: Number(oiId), delivered_base_qty: Number(q) }));
       const { data } = await api.post('/deliveries/', {
         order: activeOrder.id,
         delivery_date: deliveryDate,
@@ -70,6 +93,12 @@ export default function DeliveriesPage() {
         items,
       });
       notify(`Delivery ${data.delivery_number} recorded (${formatCurrency(data.total_delivered_amount)})`);
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('stock_summary');
+      clearCache('deliveries_pending');
+      clearCache(`pending_orders:${activeOrder.shop}`);
+      clearCache(`shop_history:${activeOrder.shop}`);
       setActiveOrder(null);
       load();
     } catch (err) {
@@ -82,6 +111,7 @@ export default function DeliveriesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        backTo="/more"
         title="Deliveries"
         subtitle="Full & partial delivery with automatic FEFO stock deduction — only delivered qty hits shop ledger"
       />
@@ -162,7 +192,7 @@ export default function DeliveriesPage() {
 
       <Modal
         open={Boolean(activeOrder)}
-        onClose={() => setActiveOrder(null)}
+        onClose={() => !submitting && setActiveOrder(null)}
         title={`Deliver ${activeOrder?.order_number || ''}`}
         subtitle={`Shop: ${activeOrder?.shop_name || ''} · Enter partial or full quantities in base units`}
         wide
@@ -180,31 +210,45 @@ export default function DeliveriesPage() {
           </div>
 
           <div className="space-y-2.5">
-            {(activeOrder?.items || []).filter((i) => i.base_quantity_pending > 0).map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">{item.product_name}</p>
-                  <p className="text-xs text-slate-500">
-                    Pending: {item.base_quantity_pending} {item.base_unit} · Rate: {formatCurrency(item.unit_price)}
-                  </p>
+            {(activeOrder?.items || []).filter((i) => i.base_quantity_pending > 0).map((item) => {
+              const pend = Number(item.base_quantity_pending || 0);
+              const avail = productStockMap[Number(item.product)];
+              const hasStockInfo = avail !== undefined;
+              const lowStock = hasStockInfo && avail < pend;
+              return (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">{item.product_name}</p>
+                    <p className="text-xs text-slate-500">
+                      Pending: {pend} {item.base_unit} · Rate: {formatCurrency(item.unit_price)}
+                      {hasStockInfo && (
+                        <>
+                          {' · Stock: '}
+                          <span className={lowStock ? 'font-bold text-rose-600' : 'font-semibold text-emerald-700'}>
+                            {avail}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <div className="w-32">
+                    <label className="label">Deliver Qty</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={hasStockInfo ? Math.min(pend, Math.max(0, avail)) : pend}
+                      className="input"
+                      value={qtyMap[item.id] ?? 0}
+                      onChange={(e) => setQtyMap({ ...qtyMap, [item.id]: e.target.value })}
+                    />
+                  </div>
                 </div>
-                <div className="w-32">
-                  <label className="label">Deliver Qty</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max={item.base_quantity_pending}
-                    className="input"
-                    value={qtyMap[item.id] ?? 0}
-                    onChange={(e) => setQtyMap({ ...qtyMap, [item.id]: e.target.value })}
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setActiveOrder(null)} className="btn-secondary">Cancel</button>
+            <button type="button" onClick={() => setActiveOrder(null)} disabled={submitting} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={submitting} className="btn-primary">
               {submitting ? 'Processing FEFO...' : 'Confirm Delivery'}
             </button>

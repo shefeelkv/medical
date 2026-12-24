@@ -365,6 +365,7 @@ export default function SimpleShopScreen() {
       clearCache('stock_summary');
       clearCache('deliveries_pending');
       clearCache(`pending_orders:${id}`);
+      clearCache(`shop_history:${id}`);
       notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
       load();
     } catch (err) {
@@ -498,6 +499,7 @@ export default function SimpleShopScreen() {
       clearCache('stock_summary');
       clearCache('deliveries_pending');
       clearCache(`pending_orders:${id}`);
+      clearCache(`shop_history:${id}`);
       notify(`Delivery ${delRes.delivery_number} save ആയി`);
       load();
     } catch (err) {
@@ -556,6 +558,8 @@ export default function SimpleShopScreen() {
 
   const handleCollectPayment = async (ev) => {
     ev.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/finance/payments/', {
         shop: Number(id),
@@ -572,6 +576,8 @@ export default function SimpleShopScreen() {
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -582,8 +588,10 @@ export default function SimpleShopScreen() {
       notify(`${orderNumber} cancelled & reversed`);
       clearCache('shops_list');
       clearCache('today_summary');
+      clearCache('stock_summary');
       clearCache('deliveries_pending');
       clearCache(`pending_orders:${id}`);
+      clearCache(`shop_history:${id}`);
       openHistory();
       load();
     } catch (err) {
@@ -593,6 +601,8 @@ export default function SimpleShopScreen() {
 
   const saveReturn = async (ev) => {
     ev.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       const p = products.find((x) => Number(x.id) === Number(retForm.product));
       const price = retForm.unit_price ? Number(retForm.unit_price) : getDefaultShopPrice(p);
@@ -608,26 +618,38 @@ export default function SimpleShopScreen() {
         }],
       });
       notify('Return save ആയി');
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('stock_summary');
+      clearCache(`shop_history:${id}`);
       setShowReturnModal(false);
       setRetForm({ product: '', qty: '1', unit_price: '', condition: 'GOOD' });
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const saveReminder = async (ev) => {
     ev.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.patch(`/shops/${id}/`, {
         reminder_days: Number(remDays || 26),
         next_visit_date: remDate || null,
       });
       notify('Reminder save ആയി');
+      clearCache('shops_list');
+      clearCache('today_summary');
       setShowReminderModal(false);
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1249,7 +1271,7 @@ export default function SimpleShopScreen() {
       </Modal>
 
       {/* Return Modal with Condition: Good / Damaged / Expired */}
-      <Modal open={showReturnModal} onClose={() => setShowReturnModal(false)} title="Return ചേർക്കുക">
+      <Modal open={showReturnModal} onClose={() => !saving && setShowReturnModal(false)} title="Return ചേർക്കുക">
         <form onSubmit={saveReturn} className="space-y-3">
           <select
             className="input py-3 text-base"
@@ -1290,12 +1312,14 @@ export default function SimpleShopScreen() {
             <input type="number" min="1" required placeholder="Qty" className="input py-3 text-base" value={retForm.qty} onChange={(ev) => setRetForm({ ...retForm, qty: ev.target.value })} />
             <input type="number" step="0.01" placeholder="Price" className="input py-3 text-base" value={retForm.unit_price} onChange={(ev) => setRetForm({ ...retForm, unit_price: ev.target.value })} />
           </div>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save'}
+          </button>
         </form>
       </Modal>
 
       {/* Collect Payment Modal (without new order) */}
-      <Modal open={showPayModal} onClose={() => setShowPayModal(false)} title="Collect payment">
+      <Modal open={showPayModal} onClose={() => !saving && setShowPayModal(false)} title="Collect payment">
         <form onSubmit={handleCollectPayment} className="space-y-3">
           <div className="grid grid-cols-3 gap-2">
             {[
@@ -1336,7 +1360,9 @@ export default function SimpleShopScreen() {
               Full ({money(oldBalance)})
             </button>
           )}
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save'}
+          </button>
         </form>
       </Modal>
 
@@ -1430,7 +1456,7 @@ export default function SimpleShopScreen() {
       </Modal>
 
       {/* Reminder Modal */}
-      <Modal open={showReminderModal} onClose={() => setShowReminderModal(false)} title="അടുത്ത visit reminder">
+      <Modal open={showReminderModal} onClose={() => !saving && setShowReminderModal(false)} title="അടുത്ത visit reminder">
         <form onSubmit={saveReminder} className="space-y-4">
           <div className="grid grid-cols-4 gap-2">
             {['7', '14', '26', '30'].map((d) => (
@@ -1447,7 +1473,9 @@ export default function SimpleShopScreen() {
             ))}
           </div>
           <input type="date" className="input py-2.5 text-base" value={remDate} onChange={(ev) => setRemDate(ev.target.value)} />
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save'}
+          </button>
         </form>
       </Modal>
 

@@ -1,3 +1,4 @@
+import os
 from django.conf import settings
 from django.core.management import call_command
 from rest_framework import serializers, status, viewsets
@@ -48,6 +49,16 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['post'])
     def run_backup(self, request):
+        if os.environ.get('VERCEL'):
+            return Response(
+                {
+                    'detail': (
+                        'Your cloud database (Neon PostgreSQL) is backed up automatically. '
+                        'Local file backups are only used on self-hosted servers.'
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             call_command('backup_db', user_id=request.user.id)
             latest = BackupRecord.objects.order_by('-created_at').first()
@@ -108,6 +119,7 @@ class SystemConfigView(APIView):
                 'gst_enabled': settings.GST_ENABLED,
                 'backup_retention_days': settings.BACKUP_RETENTION_DAYS,
                 'backup_encrypted_configured': bool(settings.BACKUP_ENCRYPTION_KEY),
+                'managed_cloud_backups': bool(os.environ.get('VERCEL')),
                 'db_engine': settings.DATABASES['default']['ENGINE'].split('.')[-1],
                 'currency': 'INR',
                 'currency_symbol': '₹',

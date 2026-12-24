@@ -1,5 +1,6 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, X } from 'lucide-react';
 import { STATUS_COLORS } from '../lib/format';
 
 export function Badge({ label, variant }) {
@@ -54,12 +55,23 @@ export function EmptyState({ icon: Icon, title, description, action }) {
   );
 }
 
-export function PageHeader({ title, subtitle, actions }) {
+export function PageHeader({ title, subtitle, actions, backTo }) {
   return (
     <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+      <div className="flex items-start gap-3">
+        {backTo && (
+          <Link
+            to={backTo}
+            aria-label="Back"
+            className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900 transition hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        )}
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
+          {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+        </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, FileText } from 'lucide-react';
-import { api } from '../lib/api';
+import { FileSpreadsheet, FileText } from 'lucide-react';
+import { api, extractErrorMessage } from '../lib/api';
+import { useToast } from '../context/ToastContext';
 import { todayISO } from '../lib/format';
 import { PageHeader, SkeletonRows } from '../components/UI';
 
@@ -21,6 +22,7 @@ const REPORTS = [
 ];
 
 export default function ReportsPage() {
+  const { notify } = useToast();
   const [reportType, setReportType] = useState('shop_sales');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
@@ -30,12 +32,15 @@ export default function ReportsPage() {
   const [endDate, setEndDate] = useState(todayISO());
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState('');
 
   const load = async () => {
     setLoading(true);
     try {
       const { data } = await api.get(`/reports/${reportType}/?start_date=${startDate}&end_date=${endDate}`);
       setResult(data);
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -46,30 +51,40 @@ export default function ReportsPage() {
   }, [reportType, startDate, endDate]);
 
   const exportFile = async (format) => {
-    const res = await api.get(
-      `/reports/${reportType}/?start_date=${startDate}&end_date=${endDate}&export=${format}`,
-      { responseType: 'blob' }
-    );
-    const url = window.URL.createObjectURL(res.data);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${reportType}_${startDate}_to_${endDate}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
-    a.click();
-    window.URL.revokeObjectURL(url);
+    if (exporting) return;
+    setExporting(format);
+    try {
+      const res = await api.get(
+        `/reports/${reportType}/?start_date=${startDate}&end_date=${endDate}&export=${format}`,
+        { responseType: 'blob' }
+      );
+      const url = window.URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${reportType}_${startDate}_to_${endDate}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+      notify(`${format === 'excel' ? 'Excel' : 'PDF'} downloaded`);
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setExporting('');
+    }
   };
 
   return (
     <div className="space-y-5">
       <PageHeader
+        backTo="/more"
         title="Reports & Exports"
-        subtitle="Business reports generated from real database records with Excel & PDF export"
+        subtitle="Business reports generated from live records with Excel & PDF export"
         actions={
           <>
-            <button onClick={() => exportFile('excel')} className="btn-secondary">
-              <FileSpreadsheet className="h-4 w-4 text-emerald-700" /> Excel
+            <button onClick={() => exportFile('excel')} disabled={Boolean(exporting)} className="btn-secondary disabled:opacity-50">
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700" /> {exporting === 'excel' ? 'Exporting...' : 'Excel'}
             </button>
-            <button onClick={() => exportFile('pdf')} className="btn-primary">
-              <FileText className="h-4 w-4" /> PDF
+            <button onClick={() => exportFile('pdf')} disabled={Boolean(exporting)} className="btn-primary disabled:opacity-50">
+              <FileText className="h-4 w-4" /> {exporting === 'pdf' ? 'Exporting...' : 'PDF'}
             </button>
           </>
         }
@@ -97,7 +112,7 @@ export default function ReportsPage() {
       ) : (
         <div className="card overflow-hidden">
           <div className="border-b border-slate-100 px-5 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">{result?.title}</h3>
+            <h3 className="text-sm font-semibold text-slate-900">{result?.title || 'Report'}</h3>
             <p className="text-xs text-slate-500">{result?.row_count ?? 0} row(s)</p>
           </div>
           <div className="overflow-x-auto">

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
-import { api } from '../lib/api';
-import { todayISO } from '../lib/format';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
+import { formatDate, todayISO } from '../lib/format';
 import { SkeletonRows } from '../components/UI';
 
 function money(val) {
@@ -17,15 +18,35 @@ function money(val) {
 
 export default function DayClosePage() {
   const [date, setDate] = useState(todayISO());
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(() => readCache(`day_close:${todayISO()}`));
+  const [loading, setLoading] = useState(() => !readCache(`day_close:${todayISO()}`));
+  const [error, setError] = useState('');
+
+  const load = (targetDate = date) => {
+    const key = `day_close:${targetDate}`;
+    const cached = readCache(key);
+    setError('');
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setData(null);
+      setLoading(true);
+    }
+    api
+      .get(`/reports/day-close/?date=${targetDate}`)
+      .then((res) => {
+        setData(res.data);
+        writeCache(key, res.data);
+      })
+      .catch((err) => {
+        if (!cached) setError(extractErrorMessage(err));
+      })
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    setLoading(true);
-    api
-      .get(`/reports/day-close/?date=${date}`)
-      .then((res) => setData(res.data))
-      .finally(() => setLoading(false));
+    load(date);
   }, [date]);
 
   return (
@@ -35,13 +56,24 @@ export default function DayClosePage() {
           <Link to="/more" className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900">
             <ArrowLeft className="h-5 w-5" />
           </Link>
-          <h1 className="text-xl font-bold text-brand-900">Day Close</h1>
+          <div>
+            <h1 className="text-xl font-bold text-brand-900">Day Close</h1>
+            <p className="text-xs text-slate-500">{formatDate(date)}</p>
+          </div>
         </div>
         <input type="date" className="input w-auto py-2 text-xs" value={date} onChange={(e) => setDate(e.target.value)} />
       </div>
 
       {loading ? (
         <SkeletonRows rows={4} />
+      ) : error ? (
+        <div className="card space-y-3 p-8 text-center">
+          <AlertCircle className="mx-auto h-7 w-7 text-rose-500" />
+          <p className="text-sm font-semibold text-slate-900">{error}</p>
+          <button type="button" onClick={() => load(date)} className="btn-primary px-5 py-2 text-xs">
+            Retry
+          </button>
+        </div>
       ) : data && (
         <>
           <div className="rounded-2xl bg-brand-800 p-5 text-white shadow-card">

@@ -9,6 +9,7 @@ import {
   Circle,
   Store,
   ClipboardList,
+  Trash2,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { useToast } from '../context/ToastContext';
@@ -25,25 +26,34 @@ export default function RoutesPage() {
   const [staff, setStaff] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [showAddShop, setShowAddShop] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ name: '', code: '', description: '', assigned_sales_staff: '' });
   const [addShopId, setAddShopId] = useState('');
 
   const loadRoutes = async () => {
-    const { data } = await api.get('/routes/?page_size=100');
-    const list = data.results || data;
-    setRoutes(list);
-    if (!selectedId && list.length) setSelectedId(list[0].id);
+    try {
+      const { data } = await api.get('/routes/?page_size=100');
+      const list = data.results || data;
+      setRoutes(list);
+      if (!selectedId && list.length) setSelectedId(list[0].id);
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
   };
 
   const loadDetail = async (id, date = visitDate) => {
     if (!id) return;
-    const { data } = await api.get(`/routes/${id}/?visit_date=${date}`);
-    setDetail(data);
+    try {
+      const { data } = await api.get(`/routes/${id}/?visit_date=${date}`);
+      setDetail(data);
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
   };
 
   useEffect(() => {
     loadRoutes();
-    api.get('/shops/?page_size=200').then((r) => setShops(r.data.results || r.data));
+    api.get('/shops/?page_size=200').then((r) => setShops(r.data.results || r.data)).catch(() => {});
     api.get('/auth/users/staff_options/?role=SALES').then((r) => setStaff(r.data)).catch(() => {});
   }, []);
 
@@ -53,6 +63,8 @@ export default function RoutesPage() {
 
   const handleCreateRoute = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       const payload = { ...form, assigned_sales_staff: form.assigned_sales_staff || null };
       const { data } = await api.post('/routes/', payload);
@@ -63,16 +75,34 @@ export default function RoutesPage() {
       setSelectedId(data.id);
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleAddShop = async (e) => {
     e.preventDefault();
+    if (saving || !selectedId) return;
+    setSaving(true);
     try {
       await api.post(`/routes/${selectedId}/add_shop/`, { shop_id: Number(addShopId) });
       notify('Shop added to route');
       setShowAddShop(false);
       setAddShopId('');
+      loadDetail(selectedId);
+      loadRoutes();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveShop = async (rs) => {
+    if (!window.confirm(`Remove "${rs.shop_name}" from this route?`)) return;
+    try {
+      await api.post(`/routes/${selectedId}/remove_shop/`, { shop_id: rs.shop });
+      notify(`${rs.shop_name} removed from route`);
       loadDetail(selectedId);
       loadRoutes();
     } catch (err) {
@@ -112,6 +142,7 @@ export default function RoutesPage() {
   return (
     <div className="space-y-5">
       <PageHeader
+        backTo="/more"
         title="Routes"
         subtitle="Manage visit sequence, staff assignments, and daily tracking"
         actions={
@@ -215,8 +246,8 @@ export default function RoutesPage() {
                         {rs.visit_status === 'VISITED' ? 'Visited' : 'Mark Visit'}
                       </button>
 
-                      <Link to={`/orders/new?route=${detail.id}&shop=${rs.shop}`} className="btn-secondary px-2.5 py-1 text-xs">
-                        <ClipboardList className="h-3.5 w-3.5" /> Order
+                      <Link to={`/shops/${rs.shop}`} className="btn-secondary px-2.5 py-1 text-xs">
+                        <ClipboardList className="h-3.5 w-3.5" /> Open Shop
                       </Link>
 
                       <div className="flex items-center gap-0.5">
@@ -236,6 +267,13 @@ export default function RoutesPage() {
                         >
                           <ArrowDown className="h-4 w-4" />
                         </button>
+                        <button
+                          onClick={() => handleRemoveShop(rs)}
+                          className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                          title="Remove from route"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -251,7 +289,7 @@ export default function RoutesPage() {
         </div>
       </div>
 
-      <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Create New Route">
+      <Modal open={showCreate} onClose={() => !saving && setShowCreate(false)} title="Create New Route">
         <form onSubmit={handleCreateRoute} className="space-y-3">
           <div>
             <label className="label">Route Name *</label>
@@ -275,13 +313,13 @@ export default function RoutesPage() {
             <textarea className="input" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-            <button type="submit" className="btn-primary">Create Route</button>
+            <button type="button" onClick={() => setShowCreate(false)} disabled={saving} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving...' : 'Create Route'}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={showAddShop} onClose={() => setShowAddShop(false)} title="Add Shop to Route">
+      <Modal open={showAddShop} onClose={() => !saving && setShowAddShop(false)} title="Add Shop to Route">
         <form onSubmit={handleAddShop} className="space-y-3">
           <div>
             <label className="label">Select Shop</label>
@@ -293,8 +331,8 @@ export default function RoutesPage() {
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setShowAddShop(false)} className="btn-secondary">Cancel</button>
-            <button type="submit" className="btn-primary">Add Shop</button>
+            <button type="button" onClick={() => setShowAddShop(false)} disabled={saving} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={saving} className="btn-primary">{saving ? 'Adding...' : 'Add Shop'}</button>
           </div>
         </form>
       </Modal>

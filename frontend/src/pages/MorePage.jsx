@@ -49,20 +49,27 @@ export default function MorePage() {
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [retForm, setRetForm] = useState({ shop: '', product: '', qty: '1', unit_price: '', restock: true });
   const [backingUp, setBackingUp] = useState(false);
+  const [savingShop, setSavingShop] = useState(false);
+  const [savingReturn, setSavingReturn] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [pushState, setPushState] = useState({ supported: false, configured: false, permission: 'default', subscribed: false });
   const [pushBusy, setPushBusy] = useState(false);
 
   const load = async () => {
-    const [sRes, pRes] = await Promise.all([
-      api.get('/shops/?page_size=200'),
-      api.get('/products/?page_size=200'),
-    ]);
-    const sList = sRes.data.results || sRes.data;
-    const pList = pRes.data.results || pRes.data;
-    setShops(sList);
-    setProducts(pList);
-    writeCache('shops_list', sList);
-    writeCache('products_list', pList);
+    try {
+      const [sRes, pRes] = await Promise.all([
+        api.get('/shops/?page_size=200'),
+        api.get('/products/?page_size=200'),
+      ]);
+      const sList = sRes.data.results || sRes.data;
+      const pList = pRes.data.results || pRes.data;
+      setShops(sList);
+      setProducts(pList);
+      writeCache('shops_list', sList);
+      writeCache('products_list', pList);
+    } catch {
+      // keep cached data on failure
+    }
   };
 
   useEffect(() => {
@@ -120,6 +127,8 @@ export default function MorePage() {
 
   const saveShop = async (e) => {
     e.preventDefault();
+    if (savingShop) return;
+    setSavingShop(true);
     try {
       if (editingShop) {
         await api.patch(`/shops/${editingShop.id}/`, {
@@ -145,6 +154,8 @@ export default function MorePage() {
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSavingShop(false);
     }
   };
 
@@ -168,6 +179,8 @@ export default function MorePage() {
 
   const saveReturn = async (e) => {
     e.preventDefault();
+    if (savingReturn) return;
+    setSavingReturn(true);
     try {
       const p = products.find((x) => Number(x.id) === Number(retForm.product));
       const price = retForm.unit_price ? Number(retForm.unit_price) : Number(p?.default_selling_price || 0);
@@ -183,26 +196,36 @@ export default function MorePage() {
         }],
       });
       notify('Return saved & credited');
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('stock_summary');
+      clearCache('sync_products');
+      clearCache(`shop_history:${retForm.shop}`);
       setShowReturnModal(false);
       setRetForm({ shop: '', product: '', qty: '1', unit_price: '', restock: true });
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSavingReturn(false);
     }
   };
 
   const runBackup = async () => {
+    if (backingUp) return;
     setBackingUp(true);
     try {
       const { data } = await api.post('/audit/backups/run_backup/');
       notify(`Backup verified: ${data.filename}`);
     } catch (err) {
-      notify(extractErrorMessage(err), 'error');
+      notify(extractErrorMessage(err), 'info');
     } finally {
       setBackingUp(false);
     }
   };
 
   const exportExcel = async (type) => {
+    if (exporting) return;
+    setExporting(true);
     try {
       const res = await api.get(`/reports/${type}/?export=excel`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(res.data);
@@ -214,6 +237,8 @@ export default function MorePage() {
       notify('Export downloaded');
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -225,7 +250,7 @@ export default function MorePage() {
     { to: '/reports', label: 'Reports & Export', sub: 'Excel & PDF', icon: BarChart3, accent: 'text-brand-800 bg-brand-50' },
     { to: '/routes', label: 'Routes', sub: 'Shop visit order', icon: RouteIcon, accent: 'text-brand-800 bg-brand-50' },
     { to: '/products', label: 'Products & Prices', sub: 'Add, edit, delete', icon: Package, accent: 'text-brand-800 bg-brand-50' },
-    { to: '/settings', label: 'Staff, GST & Backups', sub: 'Roles & restore', icon: ShieldCheck, accent: 'text-slate-700 bg-slate-100' },
+    { to: '/settings', label: 'Staff, GST & Backups', sub: 'Roles & cloud status', icon: ShieldCheck, accent: 'text-slate-700 bg-slate-100' },
   ];
 
   return (
@@ -255,11 +280,11 @@ export default function MorePage() {
           <span className="text-xs font-bold text-slate-900">{backingUp ? 'Saving...' : 'Backup'}</span>
         </button>
 
-        <button onClick={() => exportExcel('outstanding_credit')} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
+        <button onClick={() => exportExcel('outstanding_credit')} disabled={exporting} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98] disabled:opacity-50">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
             <Download className="h-5 w-5" />
           </div>
-          <span className="text-xs font-bold text-slate-900">Export Credit</span>
+          <span className="text-xs font-bold text-slate-900">{exporting ? 'Exporting...' : 'Export Credit'}</span>
         </button>
       </div>
 
@@ -308,6 +333,11 @@ export default function MorePage() {
               <Pencil className="h-4 w-4 shrink-0 text-slate-400" />
             </button>
           ))}
+          {!shops.length && (
+            <div className="px-4 py-6 text-center text-xs text-slate-400">
+              No shops yet. Tap &ldquo;Add Shop&rdquo; above to get started.
+            </div>
+          )}
         </div>
       </div>
 
@@ -374,7 +404,7 @@ export default function MorePage() {
       </button>
 
       {/* Add / Edit Shop Modal */}
-      <Modal open={showShopModal} onClose={() => setShowShopModal(false)} title={editingShop ? 'Edit Shop' : 'Add Shop'}>
+      <Modal open={showShopModal} onClose={() => !savingShop && setShowShopModal(false)} title={editingShop ? 'Edit Shop' : 'Add Shop'}>
         <form onSubmit={saveShop} className="space-y-3">
           <div>
             <label className="label">Shop Name *</label>
@@ -412,12 +442,15 @@ export default function MorePage() {
             </div>
             <input type="number" min="1" className="input py-2.5 text-base" value={shopForm.reminder_days} onChange={(e) => setShopForm({ ...shopForm, reminder_days: e.target.value })} />
           </div>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Shop</button>
+          <button type="submit" disabled={savingShop} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {savingShop ? 'Saving...' : 'Save Shop'}
+          </button>
           {editingShop && isAdmin && editingShop.is_active !== false && (
             <button
               type="button"
+              disabled={savingShop}
               onClick={() => deleteShop(editingShop)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-3 text-sm font-bold text-rose-700 hover:bg-rose-100"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-3 text-sm font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
             >
               <Trash2 className="h-4 w-4" /> Delete Shop
             </button>
@@ -426,7 +459,7 @@ export default function MorePage() {
       </Modal>
 
       {/* Return Modal */}
-      <Modal open={showReturnModal} onClose={() => setShowReturnModal(false)} title="Record Return">
+      <Modal open={showReturnModal} onClose={() => !savingReturn && setShowReturnModal(false)} title="Record Return">
         <form onSubmit={saveReturn} className="space-y-3">
           <div>
             <label className="label">Shop *</label>
@@ -464,7 +497,9 @@ export default function MorePage() {
             <input type="checkbox" className="h-4 w-4" checked={retForm.restock} onChange={(e) => setRetForm({ ...retForm, restock: e.target.checked })} />
             Add back to stock
           </label>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Return</button>
+          <button type="submit" disabled={savingReturn} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {savingReturn ? 'Saving...' : 'Save Return'}
+          </button>
         </form>
       </Modal>
     </div>

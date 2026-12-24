@@ -20,8 +20,11 @@ export default function TodayPage() {
   const [summary, setSummary] = useState(() => readCache('today_summary'));
   const [stockInfo, setStockInfo] = useState(() => readCache('stock_summary'));
   const [loading, setLoading] = useState(() => !readCache('today_summary'));
+  const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoadError(false);
+    if (!readCache('today_summary')) setLoading(true);
     Promise.all([
       api.get('/shops/due_today/?view=summary'),
       api.get('/inventory/batches/summary/'),
@@ -32,7 +35,14 @@ export default function TodayPage() {
         writeCache('today_summary', sRes.data);
         writeCache('stock_summary', stRes.data);
       })
+      .catch(() => {
+        if (!readCache('today_summary')) setLoadError(true);
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
   }, []);
 
   const shops = summary?.shops || [];
@@ -110,6 +120,15 @@ export default function TodayPage() {
 
       {loading ? (
         <SkeletonRows rows={4} />
+      ) : loadError && !summary ? (
+        <div className="card space-y-3 p-8 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-rose-500" />
+          <p className="text-sm font-bold text-slate-900">Could not load today&apos;s data</p>
+          <p className="text-xs text-slate-500">Internet connection check ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.</p>
+          <button type="button" onClick={load} className="btn-primary px-5 py-2.5 text-sm">
+            Retry
+          </button>
+        </div>
       ) : (
         <>
           {/* First-time Setup Card (shown until all 3 steps are done) */}

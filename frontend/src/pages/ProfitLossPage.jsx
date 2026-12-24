@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, TrendingUp, Lock } from 'lucide-react';
-import { api } from '../lib/api';
+import { AlertCircle, ArrowLeft, TrendingUp, Lock } from 'lucide-react';
+import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
-import { formatCurrency, todayISO } from '../lib/format';
+import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { SkeletonRows } from '../components/UI';
 
 export default function ProfitLossPage() {
@@ -13,23 +14,43 @@ export default function ProfitLossPage() {
   const [period, setPeriod] = useState('month'); // today | month | custom
   const [startDate, setStartDate] = useState(todayISO());
   const [endDate, setEndDate] = useState(todayISO());
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(() => readCache('pnl:month'));
+  const [loading, setLoading] = useState(() => !readCache('pnl:month'));
+  const [error, setError] = useState('');
 
-  useEffect(() => {
+  const load = () => {
     if (!isAdmin) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const cacheKey = period === 'custom' ? `pnl:custom:${startDate}:${endDate}` : `pnl:${period}`;
+    const cached = readCache(cacheKey);
+    setError('');
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setData(null);
+      setLoading(true);
+    }
     const url =
       period === 'custom'
         ? `/reports/profit-loss/?start_date=${startDate}&end_date=${endDate}`
         : `/reports/profit-loss/?period=${period}`;
     api
       .get(url)
-      .then((res) => setData(res.data))
+      .then((res) => {
+        setData(res.data);
+        writeCache(cacheKey, res.data);
+      })
+      .catch((err) => {
+        if (!cached) setError(extractErrorMessage(err));
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
   }, [period, startDate, endDate, isAdmin]);
 
   if (!isAdmin) {
@@ -90,6 +111,14 @@ export default function ProfitLossPage() {
 
       {loading ? (
         <SkeletonRows rows={5} />
+      ) : error ? (
+        <div className="card space-y-3 p-8 text-center">
+          <AlertCircle className="mx-auto h-7 w-7 text-rose-500" />
+          <p className="text-sm font-semibold text-slate-900">{error}</p>
+          <button type="button" onClick={load} className="btn-primary px-5 py-2 text-xs">
+            Retry
+          </button>
+        </div>
       ) : data && (
         <>
           {/* Net Profit Hero */}
@@ -101,7 +130,7 @@ export default function ProfitLossPage() {
               {formatCurrency(data.net_profit)}
             </p>
             <p className="mt-1 text-xs text-brand-200">
-              {data.start_date} to {data.end_date}
+              {formatDate(data.start_date)} – {formatDate(data.end_date)}
             </p>
           </div>
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Fuel, Users, Wallet } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Modal, SkeletonRows } from '../components/UI';
@@ -14,16 +15,21 @@ const CATS = [
 
 export default function ExpensesPage() {
   const { notify } = useToast();
-  const [expenses, setExpenses] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [expenses, setExpenses] = useState(() => readCache('expenses_list') || []);
+  const [loading, setLoading] = useState(() => !readCache('expenses_list'));
+  const [saving, setSaving] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ category: 'FUEL', amount: '', expense_date: todayISO(), notes: '' });
 
   const load = async () => {
-    setLoading(true);
+    if (!readCache('expenses_list')) setLoading(true);
     try {
       const { data } = await api.get('/finance/expenses/?page_size=100');
-      setExpenses(data.results || data);
+      const list = data.results || data;
+      setExpenses(list);
+      writeCache('expenses_list', list);
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -37,6 +43,8 @@ export default function ExpensesPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/finance/expenses/', { ...form, amount: Number(form.amount) });
       notify('Expense saved');
@@ -45,6 +53,8 @@ export default function ExpensesPage() {
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -85,7 +95,7 @@ export default function ExpensesPage() {
         </div>
       )}
 
-      <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add Expense">
+      <Modal open={showAdd} onClose={() => !saving && setShowAdd(false)} title="Add Expense">
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-3 gap-2">
             {CATS.map(({ id, label, icon: Icon }) => (
@@ -114,7 +124,9 @@ export default function ExpensesPage() {
             <label className="label">Notes (optional)</label>
             <input className="input py-2.5" placeholder="e.g. Petrol for Edappal route" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </div>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Expense</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save Expense'}
+          </button>
         </form>
       </Modal>
     </div>
