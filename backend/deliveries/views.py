@@ -104,15 +104,23 @@ class DeliveryViewSet(viewsets.ModelViewSet):
         total_delivered_value = Decimal('0.00')
 
         try:
+            oi_ids = [row.get('order_item') for row in items_input if int(row.get('delivered_base_qty', 0)) > 0]
+            oi_map = {
+                oi.id: oi
+                for oi in OrderItem.objects.select_for_update().select_related('product').filter(
+                    order=order, id__in=oi_ids
+                )
+            }
+            delivery_items_to_create = []
+            order_items_to_update = []
+
             for row in items_input:
                 oi_id = row.get('order_item')
                 qty_to_deliver = int(row.get('delivered_base_qty', 0))
                 if qty_to_deliver <= 0:
                     continue
 
-                oi = OrderItem.objects.select_for_update().select_related('product').filter(
-                    pk=oi_id, order=order
-                ).first()
+                oi = oi_map.get(int(oi_id)) if oi_id is not None else None
                 if not oi:
                     raise ValueError(f'Order item {oi_id} does not belong to order {order.order_number}.')
 
@@ -134,20 +142,27 @@ class DeliveryViewSet(viewsets.ModelViewSet):
 
                 for batch, taken_qty in deductions:
                     line_total = oi.unit_price * taken_qty
-                    DeliveryItem.objects.create(
-                        delivery=delivery,
-                        order_item=oi,
-                        batch=batch,
-                        ownership_type=batch.ownership_type,
-                        delivered_base_qty=taken_qty,
-                        unit_price_snapshot=oi.unit_price,
-                        unit_cost_snapshot=batch.unit_cost,
-                        line_total=line_total,
+                    delivery_items_to_create.append(
+                        DeliveryItem(
+                            delivery=delivery,
+                            order_item=oi,
+                            batch=batch,
+                            ownership_type=batch.ownership_type,
+                            delivered_base_qty=taken_qty,
+                            unit_price_snapshot=oi.unit_price,
+                            unit_cost_snapshot=batch.unit_cost,
+                            line_total=line_total,
+                        )
                     )
                     total_delivered_value += line_total
 
                 oi.base_quantity_delivered += qty_to_deliver
-                oi.save(update_fields=['base_quantity_delivered'])
+                order_items_to_update.append(oi)
+
+            if delivery_items_to_create:
+                DeliveryItem.objects.bulk_create(delivery_items_to_create)
+            if order_items_to_update:
+                OrderItem.objects.bulk_update(order_items_to_update, ['base_quantity_delivered'])
 
             if total_delivered_value <= Decimal('0.00'):
                 raise ValueError('No positive delivery quantities were processed.')

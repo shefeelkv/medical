@@ -46,7 +46,7 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
                 vapid_private_key=settings.VAPID_PRIVATE_KEY,
                 vapid_claims=vapid_claims,
                 ttl=86400,
-                timeout=1.5,
+                timeout=0.8,
             )
             return 1
         except WebPushException as exc:
