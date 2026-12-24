@@ -172,6 +172,13 @@ class DeliveryViewSet(viewsets.ModelViewSet):
                 created_by=request.user,
             )
 
+            # Mark shop visited on delivery date so Today progress reflects deliveries
+            from datetime import date as _date
+            del_date_obj = delivery_date if isinstance(delivery_date, _date) else _date.fromisoformat(str(delivery_date))
+            if not order.shop.last_visit_date or del_date_obj >= order.shop.last_visit_date:
+                order.shop.last_visit_date = del_date_obj
+                order.shop.save(update_fields=['last_visit_date', 'updated_at'])
+
             log_audit(
                 user=request.user,
                 action='DELIVER',

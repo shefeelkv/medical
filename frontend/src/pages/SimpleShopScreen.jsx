@@ -13,6 +13,7 @@ import {
   MoreVertical,
   ArrowRight,
   Trash2,
+  Truck,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { getCache, queueOfflineOrder } from '../lib/offlineDb';
@@ -111,6 +112,14 @@ export default function SimpleShopScreen() {
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
 
+  // Pending orders for this shop (order today -> deliver tomorrow or any later day)
+  const [pendingOrders, setPendingOrders] = useState([]);
+  const [deliverOrder, setDeliverOrder] = useState(null);
+  const [deliverQtyMap, setDeliverQtyMap] = useState({});
+  const [deliverPayAmount, setDeliverPayAmount] = useState('');
+  const [deliverPayMethod, setDeliverPayMethod] = useState('CASH');
+  const [deliverSaving, setDeliverSaving] = useState(false);
+
   const load = async () => {
     // Hydrate immediately from offline IndexedDB cache so opening a shop feels instant
     const [cShops, cProducts, cPrices] = await Promise.all([
@@ -125,10 +134,11 @@ export default function SimpleShopScreen() {
 
     if (navigator.onLine) {
       try {
-        const [sRes, snapRes, dueRes] = await Promise.all([
+        const [sRes, snapRes, dueRes, ordRes] = await Promise.all([
           api.get(`/shops/${id}/`),
           api.get('/products/sync_snapshot/'),
           api.get('/shops/due_today/?view=summary'),
+          api.get(`/orders/?shop=${id}&page_size=50`),
         ]);
         setShop(sRes.data);
         setRemDays(String(sRes.data.reminder_days || 26));
@@ -141,6 +151,13 @@ export default function SimpleShopScreen() {
           (s) => !s.visited_today && String(s.id) !== String(id)
         );
         setNextShop(upcoming || null);
+        const allOrders = ordRes.data?.results || ordRes.data || [];
+        setPendingOrders(
+          allOrders.filter((o) =>
+            ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
+            (o.total_pending_base || 0) > 0
+          )
+        );
       } catch {
         // keep cached data if refresh fails
       }
@@ -151,6 +168,8 @@ export default function SimpleShopScreen() {
     setStep(1);
     setCart({});
     setSavedBill(null);
+    setDeliverOrder(null);
+    setPendingOrders([]);
     load();
   }, [id]);
 
@@ -289,12 +308,134 @@ export default function SimpleShopScreen() {
       setDeliveredMap({});
       setAmountReceived('');
       setStep(3);
-      notify('Order save ആയി');
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('stock_summary');
+      notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const productStockMap = useMemo(() => {
+    const m = {};
+    for (const p of products) m[Number(p.id)] = Number(p.available_stock || 0);
+    return m;
+  }, [products]);
+
+  const openDeliverPending = (order) => {
+    const init = {};
+    for (const item of order.items || []) {
+      const pend = Number(item.base_quantity_pending || 0);
+      if (pend <= 0) continue;
+      const avail = productStockMap[Number(item.product)] ?? 0;
+      init[item.id] = Math.min(pend, Math.max(0, avail));
+    }
+    setDeliverQtyMap(init);
+    setDeliverPayAmount('');
+    setDeliverPayMethod('CASH');
+    setDeliverOrder(order);
+  };
+
+  const deliverModalTotal = useMemo(() => {
+    if (!deliverOrder) return 0;
+    return (deliverOrder.items || []).reduce((sum, item) => {
+      const qty = Math.max(0, Number(deliverQtyMap[item.id] ?? 0));
+      return sum + qty * Number(item.unit_price || 0);
+    }, 0);
+  }, [deliverOrder, deliverQtyMap]);
+
+  const confirmDeliverPending = async () => {
+    if (!deliverOrder) return;
+    const itemsToSend = (deliverOrder.items || [])
+      .map((item) => ({
+        item,
+        qty: Math.max(0, Number(deliverQtyMap[item.id] ?? 0)),
+      }))
+      .filter((x) => x.qty > 0);
+
+    if (!itemsToSend.length) {
+      notify('കുറഞ്ഞത് 1 quantity എങ്കിലും delivery നൽകുക', 'error');
+      return;
+    }
+
+    setDeliverSaving(true);
+    try {
+      const delDate = todayISO();
+      const prevBal = oldBalance;
+      const { data: delRes } = await api.post('/deliveries/', {
+        order: deliverOrder.id,
+        delivery_date: delDate,
+        notes: 'Delivered from shop screen',
+        items: itemsToSend.map((x) => ({
+          order_item: x.item.id,
+          delivered_base_qty: x.qty,
+        })),
+      });
+
+      const deliveredAmt = Number(delRes.total_delivered_amount || deliverModalTotal);
+      let payAmt = Math.max(0, Number(deliverPayAmount || 0));
+
+      if (payAmt > 0) {
+        try {
+          await api.post('/finance/payments/', {
+            shop: Number(id),
+            amount: payAmt,
+            payment_method: deliverPayMethod,
+            payment_date: delDate,
+            notes: `Payment for ${delRes.delivery_number} (${deliverOrder.order_number})`,
+          });
+        } catch (payErr) {
+          payAmt = 0;
+          notify(`Delivery saved, but payment failed: ${extractErrorMessage(payErr)}`, 'error');
+        }
+      }
+
+      const deliveredItems = itemsToSend.map(({ item, qty }) => ({
+        name: item.product_name,
+        qty,
+        unit_type: 'PIECE',
+        base_unit: item.base_unit || 'pc',
+        line_total: qty * Number(item.unit_price || 0),
+      }));
+      const remainingItems = (deliverOrder.items || [])
+        .map((item) => {
+          const sent = Number(deliverQtyMap[item.id] ?? 0);
+          const rem = Math.max(0, Number(item.base_quantity_pending || 0) - sent);
+          return rem > 0 ? { name: item.product_name, qty: rem, unit_type: 'PIECE' } : null;
+        })
+        .filter(Boolean);
+
+      setSavedBill({
+        title: `Delivery save ആയി (${delRes.delivery_number})`,
+        shop_name: shop.name,
+        shop_phone: shop.phone,
+        date: delDate,
+        order_number: deliverOrder.order_number,
+        old_balance: prevBal,
+        delivered_items: deliveredItems,
+        pending_items: remainingItems,
+        delivered_total: deliveredAmt,
+        amount_received: payAmt,
+        payment_method: deliverPayMethod,
+        new_balance: prevBal + deliveredAmt - payAmt,
+      });
+      setDeliverOrder(null);
+      setDeliverQtyMap({});
+      setDeliverPayAmount('');
+      setStep(3);
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('stock_summary');
+      notify(`Delivery ${delRes.delivery_number} save ആയി`);
+      load();
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setDeliverSaving(false);
     }
   };
 
@@ -504,6 +645,73 @@ export default function SimpleShopScreen() {
 
       {step === 1 && (
         <>
+          {/* Existing Pending Orders (taken earlier, ready to deliver any day) */}
+          {pendingOrders.length > 0 && (
+            <div className="card overflow-hidden border-amber-200 bg-amber-50/70">
+              <div className="flex items-center justify-between border-b border-amber-200/80 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-amber-900">
+                  <Truck className="h-4 w-4 shrink-0" />
+                  <span className="text-xs font-bold uppercase tracking-wide">
+                    Pending Orders ({pendingOrders.length})
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-amber-800">
+                  നിലവിലെ Orders
+                </span>
+              </div>
+              <div className="divide-y divide-amber-200/60">
+                {pendingOrders.map((o) => {
+                  const pendItems = (o.items || []).filter((i) => Number(i.base_quantity_pending || 0) > 0);
+                  const pendAmt = pendItems.reduce(
+                    (sum, i) => sum + Number(i.base_quantity_pending || 0) * Number(i.unit_price || 0),
+                    0
+                  );
+                  return (
+                    <div key={o.id} className="space-y-2 p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900">
+                            {o.order_number} · {formatDate(o.order_date)}
+                          </p>
+                          <p className="text-[11px] font-semibold text-amber-800">
+                            {o.status === 'PARTIALLY_DELIVERED' ? 'Partially delivered' : 'Pending delivery'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openDeliverPending(o)}
+                          className="btn-primary shrink-0 px-3.5 py-2 text-xs font-bold"
+                        >
+                          <Truck className="h-3.5 w-3.5" /> Deliver
+                        </button>
+                      </div>
+                      <div className="space-y-0.5 text-xs text-slate-700">
+                        {pendItems.map((i) => (
+                          <div key={i.id} className="flex justify-between gap-2">
+                            <span className="truncate">{i.product_name}</span>
+                            <span className="shrink-0 font-semibold text-slate-900">
+                              {i.base_quantity_pending} {i.base_unit || 'pc'} pending
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-right text-xs font-bold text-brand-900">
+                        Pending value: {money(pendAmt)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* New Order Header when pending orders exist */}
+          {pendingOrders.length > 0 && (
+            <p className="pt-1 text-xs font-bold uppercase tracking-wide text-slate-500">
+              New Order · പുതിയ Order ചേർക്കുക
+            </p>
+          )}
+
           {/* Search */}
           <div className="relative">
             <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
@@ -734,24 +942,26 @@ export default function SimpleShopScreen() {
             </div>
           </div>
 
-          {/* ONE main button: Save */}
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => submitBill(false)}
-            className="btn-primary w-full py-4 text-lg font-bold"
-          >
-            {saving ? 'Saving...' : 'Save'}
-          </button>
+          {/* Two clear actions: Save Order Only (deliver later) vs Deliver Now & Save */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => submitBill(true)}
+              className="btn-gold w-full py-3.5 text-base font-bold"
+            >
+              {saving ? 'Saving...' : 'Save Order Only (പിന്നീട് കൊടുക്കാൻ)'}
+            </button>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => submitBill(true)}
-            className="w-full py-2 text-center text-xs font-semibold text-slate-500 underline underline-offset-2"
-          >
-            Save order only (പിന്നീട് കൊടുക്കാൻ)
-          </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => submitBill(false)}
+              className="btn-primary w-full py-3.5 text-base font-bold"
+            >
+              {saving ? 'Saving...' : 'Deliver Now & Save (ഇപ്പോൾ കൊടുക്കുക)'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -760,7 +970,7 @@ export default function SimpleShopScreen() {
           <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-50 p-4 text-emerald-800 ring-1 ring-emerald-200">
             <CheckCircle2 className="h-7 w-7 shrink-0" />
             <div>
-              <p className="text-base font-bold">Order save ആയി</p>
+              <p className="text-base font-bold">{savedBill.title || 'Order save ആയി'}</p>
               <p className="text-xs">പുതിയ ബാക്കി: <strong>{money(savedBill.new_balance)}</strong></p>
             </div>
           </div>
@@ -1096,6 +1306,150 @@ export default function SimpleShopScreen() {
           <input type="date" className="input py-2.5 text-base" value={remDate} onChange={(ev) => setRemDate(ev.target.value)} />
           <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save</button>
         </form>
+      </Modal>
+
+      {/* Deliver Pending Order Modal (full or partial + optional payment) */}
+      <Modal
+        open={Boolean(deliverOrder)}
+        onClose={() => !deliverSaving && setDeliverOrder(null)}
+        title={deliverOrder ? `Deliver ${deliverOrder.order_number}` : 'Deliver Order'}
+      >
+        {deliverOrder && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">
+              Order date: {formatDate(deliverOrder.order_date)} · കൊടുത്ത എണ്ണം മാത്രം stock-ൽ നിന്ന് കുറയും, balance-ൽ കേറും.
+            </p>
+
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+              {(deliverOrder.items || [])
+                .filter((item) => Number(item.base_quantity_pending || 0) > 0)
+                .map((item) => {
+                  const pend = Number(item.base_quantity_pending || 0);
+                  const avail = productStockMap[Number(item.product)] ?? 0;
+                  const maxDel = Math.min(pend, Math.max(0, avail));
+                  const qty = Math.min(maxDel, Math.max(0, Number(deliverQtyMap[item.id] ?? 0)));
+                  const lineAmt = qty * Number(item.unit_price || 0);
+                  return (
+                    <div key={item.id} className="space-y-1.5 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-900">{item.product_name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            Pending: {pend} {item.base_unit || 'pc'} · Stock:{' '}
+                            <span className={avail < pend ? 'font-bold text-rose-600' : 'font-semibold text-emerald-700'}>
+                              {avail}
+                            </span>
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-sm font-bold text-brand-800">{money(lineAmt)}</p>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-brand-800">ഇന്ന് കൊടുക്കുന്നത്</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeliverQtyMap((prev) => ({
+                                ...prev,
+                                [item.id]: Math.max(0, qty - 1),
+                              }))
+                            }
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-900"
+                          >
+                            <Minus className="h-4 w-4" />
+                          </button>
+                          <span className="w-9 text-center text-base font-bold text-slate-900">{qty}</span>
+                          <button
+                            type="button"
+                            disabled={qty >= maxDel}
+                            onClick={() =>
+                              setDeliverQtyMap((prev) => ({
+                                ...prev,
+                                [item.id]: Math.min(maxDel, qty + 1),
+                              }))
+                            }
+                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-800 text-white disabled:opacity-40"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs">
+              <div className="flex justify-between text-slate-600">
+                <span>പഴയ ബാക്കി</span>
+                <span className="font-semibold text-slate-900">{money(oldBalance)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>ഈ Delivery തുക</span>
+                <span className="font-semibold text-brand-800">+ {money(deliverModalTotal)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-1 text-sm font-bold text-brand-900">
+                <span>ആകെ ബാക്കി</span>
+                <span>{money(oldBalance + deliverModalTotal)}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'CASH', label: 'Cash' },
+                  { id: 'UPI', label: 'UPI' },
+                  { id: 'BANK_TRANSFER', label: 'Bank' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setDeliverPayMethod(m.id)}
+                    className={`rounded-xl py-2 text-xs font-bold ${
+                      deliverPayMethod === m.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                placeholder="കിട്ടിയ തുക (Optional)"
+                className="input py-2.5 text-base font-bold"
+                value={deliverPayAmount}
+                onChange={(e) => setDeliverPayAmount(e.target.value)}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeliverPayAmount(String(Math.max(0, oldBalance + deliverModalTotal)))}
+                  className="btn-secondary py-2 text-xs font-bold"
+                >
+                  Full
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliverPayAmount('0')}
+                  className="btn-secondary py-2 text-xs font-bold"
+                >
+                  No payment
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={deliverSaving || deliverModalTotal <= 0}
+              onClick={confirmDeliverPending}
+              className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50"
+            >
+              {deliverSaving ? 'Saving...' : 'Confirm Delivery'}
+            </button>
+          </div>
+        )}
       </Modal>
     </div>
   );
