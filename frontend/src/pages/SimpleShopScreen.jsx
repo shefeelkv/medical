@@ -904,9 +904,12 @@ export default function SimpleShopScreen() {
                         )}
                       </div>
                       <div className="space-y-0.5 text-xs text-slate-700">
-                        {pendItems.map((i) => (
+                        {pendItems.map((i, idx) => (
                           <div key={i.id} className="flex justify-between gap-2">
-                            <span className="truncate">{i.product_name}</span>
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="w-5 shrink-0 text-[11px] font-bold text-amber-800/70">{idx + 1}.</span>
+                              <span className="truncate">{i.product_name}</span>
+                            </span>
                             <span className="shrink-0 font-semibold text-slate-900">
                               {i.base_quantity_pending} {i.base_unit || 'pc'} pending
                             </span>
