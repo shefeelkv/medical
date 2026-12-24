@@ -177,7 +177,11 @@ class DeliveryViewSet(viewsets.ModelViewSet):
             del_date_obj = delivery_date if isinstance(delivery_date, _date) else _date.fromisoformat(str(delivery_date))
             if not order.shop.last_visit_date or del_date_obj >= order.shop.last_visit_date:
                 order.shop.last_visit_date = del_date_obj
-                order.shop.save(update_fields=['last_visit_date', 'updated_at'])
+                update_fields = ['last_visit_date', 'updated_at']
+                if order.shop.next_visit_date and order.shop.next_visit_date <= del_date_obj:
+                    order.shop.next_visit_date = None
+                    update_fields.append('next_visit_date')
+                order.shop.save(update_fields=update_fields)
 
             log_audit(
                 user=request.user,

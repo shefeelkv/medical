@@ -363,6 +363,7 @@ class ShopViewSet(viewsets.ModelViewSet):
         }
         items = []
         visited_count = 0
+        due_count = 0
         overdue_count = 0
         total_balance = Decimal('0.00')
         for s in shops:
@@ -371,7 +372,9 @@ class ShopViewSet(viewsets.ModelViewSet):
             visited_today = s.last_visit_date == today
             if visited_today:
                 visited_count += 1
-            if days_overdue > 0:
+            if is_due and not visited_today:
+                due_count += 1
+            if days_overdue > 0 and not visited_today:
                 overdue_count += 1
             total_balance += bal
             items.append(
@@ -388,6 +391,7 @@ class ShopViewSet(viewsets.ModelViewSet):
                     'outstanding_balance': float(bal),
                     'last_visit_date': s.last_visit_date.isoformat() if s.last_visit_date else None,
                     'last_order_date': s.last_order_date.isoformat() if s.last_order_date else None,
+                    'next_visit_date': s.next_visit_date.isoformat() if s.next_visit_date else None,
                     'next_due_date': next_due.isoformat(),
                     'days_overdue': days_overdue,
                     'is_overdue': days_overdue > 0,
@@ -396,13 +400,14 @@ class ShopViewSet(viewsets.ModelViewSet):
                 }
             )
         # Overdue first, then route order (visit_sequence)
-        items.sort(key=lambda x: (x['visited_today'], -x['days_overdue'], x['route_name'], x['visit_sequence'], x['name']))
+        items.sort(key=lambda x: (x['visited_today'], -x['days_overdue'], not x['is_due'], x['route_name'], x['visit_sequence'], x['name']))
         if request.query_params.get('view') == 'summary':
             return Response(
                 {
                     'date': today.isoformat(),
                     'total_shops': len(items),
                     'visited_today': visited_count,
+                    'due_count': due_count,
                     'overdue_count': overdue_count,
                     'total_balance': float(total_balance),
                     'shops': items,
@@ -410,6 +415,35 @@ class ShopViewSet(viewsets.ModelViewSet):
             )
         # Default list response returns only shops still due (not yet visited today)
         return Response([x for x in items if x['is_due'] and not x['visited_today']])
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def mark_visited(self, request, pk=None):
+        """Complete a shop visit task so it leaves Today's due queue until the next cycle."""
+        shop = self.get_object()
+        today = timezone.localdate()
+        update_fields = ['last_visit_date', 'updated_at']
+        shop.last_visit_date = today
+        if shop.next_visit_date and shop.next_visit_date <= today:
+            shop.next_visit_date = None
+            update_fields.append('next_visit_date')
+        shop.save(update_fields=update_fields)
+        next_due, _, _ = _compute_due_info(shop)
+        log_audit(
+            user=request.user,
+            action='UPDATE',
+            entity_type='Shop',
+            entity_id=shop.id,
+            summary=f'Completed visit for {shop.name} (next due {next_due.isoformat()})',
+            request=request,
+        )
+        return Response({
+            'id': shop.id,
+            'last_visit_date': shop.last_visit_date.isoformat(),
+            'next_visit_date': shop.next_visit_date.isoformat() if shop.next_visit_date else None,
+            'next_due_date': next_due.isoformat(),
+            'reminder_days': shop.reminder_days,
+            'detail': f'Visit completed. Next reminder on {next_due.isoformat()}.',
+        })
 
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     @transaction.atomic

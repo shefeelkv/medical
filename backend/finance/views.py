@@ -117,6 +117,15 @@ class PaymentViewSet(viewsets.ModelViewSet):
             reference_id=str(payment.id),
             created_by=request.user,
         )
+        shop_obj = payment.shop
+        if not shop_obj.last_visit_date or payment.payment_date >= shop_obj.last_visit_date:
+            shop_obj.last_visit_date = payment.payment_date
+            update_fields = ['last_visit_date', 'updated_at']
+            if shop_obj.next_visit_date and shop_obj.next_visit_date <= payment.payment_date:
+                shop_obj.next_visit_date = None
+                update_fields.append('next_visit_date')
+            shop_obj.save(update_fields=update_fields)
+
         log_audit(
             user=request.user, action='CREATE', entity_type='Payment',
             entity_id=payment.id, summary=f'Payment {payment.payment_number} ₹{payment.amount} from {payment.shop.name}',

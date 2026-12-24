@@ -178,6 +178,13 @@ class RouteViewSet(viewsets.ModelViewSet):
             },
         )
         if new_status == 'VISITED':
-            shop.last_visit_date = visit_date
-            shop.save(update_fields=['last_visit_date'])
+            from datetime import date as _date
+            v_date = visit_date if isinstance(visit_date, _date) else _date.fromisoformat(str(visit_date))
+            update_fields = ['last_visit_date', 'updated_at']
+            if not shop.last_visit_date or v_date >= shop.last_visit_date:
+                shop.last_visit_date = v_date
+            if shop.next_visit_date and shop.next_visit_date <= v_date:
+                shop.next_visit_date = None
+                update_fields.append('next_visit_date')
+            shop.save(update_fields=update_fields)
         return Response(RouteVisitSerializer(visit).data)
