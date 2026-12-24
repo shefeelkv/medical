@@ -753,32 +753,43 @@ class ShopViewSet(viewsets.ModelViewSet):
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+        from html import escape
+
         shop = self.get_object()
         bill = request.data or {}
         buf = io.BytesIO()
-        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=32, rightMargin=32, topMargin=20, bottomMargin=32)
+        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=35, rightMargin=35, topMargin=22, bottomMargin=28)
         styles = getSampleStyleSheet()
-        title_style = ParagraphStyle('T', parent=styles['Title'], textColor=colors.HexColor('#0f3d2e'), fontSize=20)
-        sub_style = ParagraphStyle('S', parent=styles['Normal'], textColor=colors.HexColor('#475569'), fontSize=10)
+        brand_green = colors.HexColor('#0f3d2e')
+        gold_accent = colors.HexColor('#b88c2e')
+        slate_border = colors.HexColor('#cbd5e1')
+        slate_bg = colors.HexColor('#f8fafc')
+        amber_header = colors.HexColor('#92400e')
+        amber_bg = colors.HexColor('#fffbeb')
+
+        title_style = ParagraphStyle('T', parent=styles['Title'], textColor=brand_green, fontSize=18)
+        sub_style = ParagraphStyle('S', parent=styles['Normal'], textColor=colors.HexColor('#475569'), fontSize=9, leading=13)
+        cell_style = ParagraphStyle('Cell', parent=styles['Normal'], fontSize=8.5, leading=11, textColor=colors.HexColor('#0f172a'))
+        meta_style = ParagraphStyle('Meta', parent=styles['Normal'], fontSize=9, leading=13, textColor=colors.HexColor('#1e293b'))
+        meta_right = ParagraphStyle('MetaR', parent=meta_style, alignment=2)
 
         elements = []
         header_img_path = Path(settings.BASE_DIR) / 'assets' / 'invoice_header.png'
         if header_img_path.exists():
-            # Preserve aspect ratio across printable width (A4 width 595 - 64 margins = 531 pt)
             from PIL import Image as PILImage
             with PILImage.open(header_img_path) as pim:
                 w, h = pim.size
-            target_w = 500
+            target_w = 270
             target_h = target_w * (h / w)
             img = RLImage(str(header_img_path), width=target_w, height=target_h)
             img.hAlign = 'CENTER'
             elements.append(img)
-            elements.append(Spacer(1, 8))
+            elements.append(Spacer(1, 6))
         else:
             elements.append(Paragraph(settings.BUSINESS_NAME or 'MY SYNERGY', title_style))
             gst_suffix = f" | GSTIN {settings.BUSINESS_GSTIN}" if bill.get('include_gstin') and settings.BUSINESS_GSTIN else ''
             elements.append(Paragraph(f"{settings.BUSINESS_ADDRESS}{gst_suffix}", sub_style))
-            elements.append(Spacer(1, 12))
+            elements.append(Spacer(1, 8))
 
         raw_date = str(bill.get('date') or timezone.localdate().isoformat())
         parts = raw_date[:10].split('-')
@@ -795,51 +806,136 @@ class ShopViewSet(viewsets.ModelViewSet):
         )
         is_order_only = (not delivered_items) and bool(pending_items) and amount_received <= 0
 
-        heading = 'PAYMENT RECEIPT' if is_receipt else ('ORDER SUMMARY' if is_order_only else 'SALES BILL')
-        elements.append(Paragraph(f'<b>{heading}</b>', ParagraphStyle(
-            'DocHeading', parent=styles['Heading2'], textColor=colors.HexColor('#0f3d2e'),
-            fontSize=14, spaceAfter=6,
-        )))
+        heading = 'PAYMENT RECEIPT' if is_receipt else ('ORDER SUMMARY' if is_order_only else 'TAX INVOICE / BILL')
 
-        elements.extend([
-            Paragraph(f'<b>Shop:</b> {shop.name} ({shop.place})', styles['Normal']),
-            Paragraph(f'<b>Phone:</b> {shop.phone} &nbsp;&nbsp; <b>Date:</b> {display_date}', styles['Normal']),
-        ])
+        # Clean top divider + document title bar
+        title_bar = Table([[
+            Paragraph(f'<b>{heading}</b>', ParagraphStyle('H', parent=styles['Normal'], fontSize=11.5, textColor=colors.white)),
+            Paragraph(f'<b>Date:</b> {escape(display_date)}', ParagraphStyle('HR', parent=styles['Normal'], fontSize=9.5, textColor=colors.white, alignment=2)),
+        ]], colWidths=[315, 210])
+        title_bar.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), brand_green),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        elements.append(title_bar)
+
+        # 2-column metadata card
+        left_lines = [f'<b>To:</b> {escape(shop.name)}']
+        if shop.place:
+            left_lines.append(f'<b>Place:</b> {escape(shop.place)}')
+        if shop.phone:
+            left_lines.append(f'<b>Phone:</b> {escape(shop.phone)}')
         if bill.get('include_gstin') and settings.BUSINESS_GSTIN and header_img_path.exists():
-            elements.append(Paragraph(f'<b>GSTIN:</b> {settings.BUSINESS_GSTIN}', styles['Normal']))
-        if is_receipt and bill.get('payment_number'):
-            elements.append(Paragraph(f'<b>Receipt No:</b> {bill.get("payment_number")}', styles['Normal']))
-        elif bill.get('order_number'):
-            bill_part = f' &nbsp;&nbsp; <b>Bill No:</b> {bill.get("delivery_number")}' if bill.get('delivery_number') else ''
-            elements.append(Paragraph(f'<b>Order No:</b> {bill.get("order_number")}{bill_part}', styles['Normal']))
-        if bill.get('payment_notes'):
-            from html import escape
-            elements.append(Paragraph(f'<b>Note:</b> {escape(str(bill.get("payment_notes")))}', styles['Normal']))
-        elements.append(Spacer(1, 14))
+            left_lines.append(f'<b>GSTIN:</b> {escape(settings.BUSINESS_GSTIN)}')
 
-        rows = [['Item', 'Unit', 'Qty', 'Rate (Rs)', 'Total (Rs)']]
-        for item in delivered_items:
-            rows.append([
-                item.get('name', ''),
-                item.get('unit_type', 'PIECE'),
-                str(item.get('qty', 0)),
-                f"{float(item.get('unit_price', 0)):.2f}",
-                f"{float(item.get('line_total', 0)):.2f}",
-            ])
-        if len(rows) > 1:
-            t = Table(rows, colWidths=[230, 65, 50, 80, 90])
+        right_lines = []
+        if is_receipt and bill.get('payment_number'):
+            right_lines.append(f'<b>Receipt No:</b> {escape(str(bill.get("payment_number")))}')
+        elif bill.get('order_number'):
+            right_lines.append(f'<b>Order No:</b> {escape(str(bill.get("order_number")))}')
+        if bill.get('delivery_number'):
+            right_lines.append(f'<b>Bill No:</b> {escape(str(bill.get("delivery_number")))}')
+        if bill.get('payment_notes'):
+            right_lines.append(f'<b>Note:</b> {escape(str(bill.get("payment_notes")))}')
+
+        meta_table = Table([[
+            Paragraph('<br/>'.join(left_lines), meta_style),
+            Paragraph('<br/>'.join(right_lines) if right_lines else '', meta_right),
+        ]], colWidths=[305, 220])
+        meta_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), slate_bg),
+            ('BOX', (0, 0), (-1, -1), 0.5, slate_border),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        elements.append(meta_table)
+        elements.append(Spacer(1, 12))
+
+        if delivered_items:
+            rows = [['#', 'Item', 'Unit', 'Qty', 'Rate (Rs)', 'Total (Rs)']]
+            for idx, item in enumerate(delivered_items, start=1):
+                unit_lbl = 'box' if item.get('unit_type') == 'BOX' else (item.get('base_unit') or 'pc')
+                rows.append([
+                    str(idx),
+                    Paragraph(escape(str(item.get('name', ''))), cell_style),
+                    unit_lbl,
+                    str(item.get('qty', 0)),
+                    f"{float(item.get('unit_price', 0)):.2f}",
+                    f"{float(item.get('line_total', 0)):.2f}",
+                ])
+            t = Table(rows, colWidths=[28, 242, 55, 45, 70, 85], repeatRows=1)
             t.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f3d2e')),
+                ('BACKGROUND', (0, 0), (-1, 0), brand_green),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 9),
-                ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
-                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
-                ('TOPPADDING', (0, 0), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, slate_bg]),
+                ('GRID', (0, 0), (-1, -1), 0.4, slate_border),
+                ('ALIGN', (0, 0), (0, -1), 'CENTER'),
+                ('ALIGN', (2, 1), (2, -1), 'CENTER'),
+                ('ALIGN', (3, 0), (-1, -1), 'RIGHT'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
             ]))
             elements.append(t)
-            elements.append(Spacer(1, 14))
+            elements.append(Spacer(1, 12))
+
+        if pending_items:
+            elements.append(Paragraph(
+                '<b>Pending Delivery (Not Billed Yet)</b>',
+                ParagraphStyle('PendH', parent=styles['Normal'], fontSize=9.5, textColor=amber_header, spaceAfter=4),
+            ))
+            p_rows = [['#', 'Item', 'Unit', 'Qty', 'Rate (Rs)', 'Amount (Rs)']]
+            p_total = 0.0
+            for idx, p in enumerate(pending_items, start=1):
+                unit_lbl = 'box' if p.get('unit_type') == 'BOX' else (p.get('base_unit') or 'pc')
+                lt = float(p.get('line_total') or 0)
+                up = float(p.get('unit_price') or (lt / max(1, float(p.get('qty') or 1))))
+                p_total += lt
+                p_rows.append([
+                    str(idx),
+                    Paragraph(escape(str(p.get('name', ''))), cell_style),
+                    unit_lbl,
+                    str(p.get('qty', 0)),
+                    f"{up:.2f}" if up > 0 else '-',
+                    f"{lt:.2f}" if lt > 0 else '-',
+                ])
+            if p_total > 0:
+                p_rows.append(['', Paragraph('<b>Pending Total</b>', cell_style), '', '', '', f"Rs {p_total:.2f}"])
+
+            pt = Table(p_rows, colWidths=[28, 242, 55, 45, 70, 85], repeatRows=1)
+            pt_styles = [
+                ('BACKGROUND', (0, 0), (-1, 0), amber_header),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, amber_bg]),
+                ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#fcd34d')),
+                ('ALIGN', (0, 0), (0, -1), 'CENTER'),
+                ('ALIGN', (2, 1), (2, -1), 'CENTER'),
+                ('ALIGN', (3, 0), (-1, -1), 'RIGHT'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ]
+            if p_total > 0:
+                last_p = len(p_rows) - 1
+                pt_styles.extend([
+                    ('BACKGROUND', (0, last_p), (-1, last_p), colors.HexColor('#fef3c7')),
+                    ('FONTNAME', (0, last_p), (-1, last_p), 'Helvetica-Bold'),
+                    ('SPAN', (1, last_p), (4, last_p)),
+                ])
+            pt.setStyle(TableStyle(pt_styles))
+            elements.append(pt)
+            elements.append(Spacer(1, 12))
 
         def _fmt_bal(due_label, adv_label, value, include_cleared=False):
             if value < 0:
@@ -848,42 +944,37 @@ class ShopViewSet(viewsets.ModelViewSet):
                 return [due_label, "Rs 0.00 (Cleared)"]
             return [due_label, f"Rs {value:.2f}"]
 
-        summary = [_fmt_bal('Previous Balance', 'Previous Advance', old_bal)]
-        if delivered_total > 0:
-            summary.append(['Bill Total', f"Rs {delivered_total:.2f}"])
-        if amount_received > 0:
-            method_lbl = {'BANK_TRANSFER': 'Bank'}.get(bill.get('payment_method'), bill.get('payment_method') or 'CASH')
-            summary.append([f"Amount Received ({method_lbl})", f"Rs {amount_received:.2f}"])
-        summary.append(_fmt_bal('Balance Due', 'Advance Balance', new_bal, include_cleared=True))
-        last_idx = len(summary) - 1
+        if not (is_order_only and old_bal == 0 and amount_received == 0):
+            summary = [_fmt_bal('Previous Balance', 'Previous Advance', old_bal)]
+            if delivered_total > 0:
+                summary.append(['Bill Total', f"Rs {delivered_total:.2f}"])
+            if amount_received > 0:
+                method_lbl = {'BANK_TRANSFER': 'Bank'}.get(bill.get('payment_method'), bill.get('payment_method') or 'CASH')
+                summary.append([f"Amount Received ({method_lbl})", f"Rs {amount_received:.2f}"])
+            summary.append(_fmt_bal('Balance Due', 'Advance Balance', new_bal, include_cleared=True))
+            last_idx = len(summary) - 1
 
-        st = Table(summary, colWidths=[375, 140])
-        st.setStyle(TableStyle([
-            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-            ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('FONTNAME', (0, last_idx), (-1, last_idx), 'Helvetica-Bold'),
-            ('TEXTCOLOR', (0, last_idx), (-1, last_idx), colors.HexColor('#0f3d2e')),
-            ('LINEABOVE', (0, last_idx), (-1, last_idx), 1, colors.HexColor('#b88c2e')),
-            ('TOPPADDING', (0, 0), (-1, -1), 5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ]))
-        elements.append(st)
+            st = Table(summary, colWidths=[385, 140])
+            st.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), slate_bg),
+                ('BOX', (0, 0), (-1, -1), 0.5, slate_border),
+                ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+                ('FONTSIZE', (0, 0), (-1, -1), 9.5),
+                ('FONTNAME', (0, last_idx), (-1, last_idx), 'Helvetica-Bold'),
+                ('TEXTCOLOR', (0, last_idx), (-1, last_idx), brand_green),
+                ('LINEABOVE', (0, last_idx), (-1, last_idx), 1, gold_accent),
+                ('LEFTPADDING', (0, 0), (-1, -1), 10),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            elements.append(st)
 
-        if pending_items:
-            elements.append(Spacer(1, 14))
-            elements.append(Paragraph('<b>Pending Delivery (not billed yet):</b>', styles['Normal']))
-            p_total = 0.0
-            for p in pending_items:
-                unit_lbl = 'box' if p.get('unit_type') == 'BOX' else (p.get('base_unit') or 'pc')
-                lt = float(p.get('line_total') or 0)
-                p_total += lt
-                suffix = f" — Rs {lt:.2f}" if lt > 0 else ''
-                elements.append(Paragraph(f"- {p.get('name')} ({p.get('qty')} {unit_lbl}){suffix}", sub_style))
-            if p_total > 0:
-                elements.append(Paragraph(f"<b>Pending Total: Rs {p_total:.2f}</b>", sub_style))
-
-        elements.append(Spacer(1, 18))
-        elements.append(Paragraph('Thank you for your business!', sub_style))
+        elements.append(Spacer(1, 16))
+        elements.append(Paragraph(
+            'Thank you for your business!',
+            ParagraphStyle('Foot', parent=sub_style, alignment=1, textColor=colors.HexColor('#64748b')),
+        ))
 
         doc.build(elements)
         buf.seek(0)
