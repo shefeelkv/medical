@@ -4,6 +4,7 @@ import { Search, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api';
 import { getCache } from '../lib/offlineDb';
 import { readCache, writeCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency } from '../lib/format';
 import { SkeletonRows } from '../components/UI';
 
@@ -19,6 +20,8 @@ function readInitialShops() {
 }
 
 export default function SimpleShopsPage() {
+  const { hasRole } = useAuth();
+  const canSell = hasRole('ADMIN', 'SALES');
   const initialShops = useMemo(() => readInitialShops(), []);
   const [shops, setShops] = useState(() => initialShops || []);
   const [search, setSearch] = useState('');
@@ -117,7 +120,7 @@ export default function SimpleShopsPage() {
               <p className="mt-1 text-sm text-slate-500">
                 {search.trim() ? 'വേറെ പേര് അല്ലെങ്കിൽ സ്ഥലം തിരയുക.' : 'ആദ്യം ഒരു shop ചേർക്കുക.'}
               </p>
-              {!search.trim() && (
+              {!search.trim() && canSell && (
                 <Link to="/more" className="btn-primary mt-4 inline-flex px-6 py-3">
                   Shop ചേർക്കുക
                 </Link>

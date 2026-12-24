@@ -36,6 +36,7 @@ import { Modal } from '../components/UI';
 export default function MorePage() {
   const { logout, hasRole } = useAuth();
   const isAdmin = hasRole('ADMIN');
+  const canSell = hasRole('ADMIN', 'SALES');
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -249,9 +250,9 @@ export default function MorePage() {
     { to: '/deliveries', label: 'Pending Deliveries', sub: 'Undelivered orders', icon: Truck, accent: 'text-amber-700 bg-amber-50' },
     { to: '/expenses', label: 'Expenses', sub: 'Fuel, salary, other', icon: Wallet, accent: 'text-rose-600 bg-rose-50' },
     { to: '/reports', label: 'Reports & Export', sub: 'Excel & PDF', icon: BarChart3, accent: 'text-brand-800 bg-brand-50' },
-    { to: '/routes', label: 'Routes', sub: 'Shop visit order', icon: RouteIcon, accent: 'text-brand-800 bg-brand-50' },
-    { to: '/products', label: 'Products & Prices', sub: 'Add, edit, delete', icon: Package, accent: 'text-brand-800 bg-brand-50' },
-    { to: '/settings', label: 'Staff, GST & Backups', sub: 'Roles & cloud status', icon: ShieldCheck, accent: 'text-slate-700 bg-slate-100' },
+    { to: '/routes', label: 'Routes', sub: canSell ? 'Shop visit order' : 'View shop visit order', icon: RouteIcon, accent: 'text-brand-800 bg-brand-50' },
+    { to: '/products', label: 'Products & Prices', sub: isAdmin ? 'Add, edit, delete' : 'View catalog & prices', icon: Package, accent: 'text-brand-800 bg-brand-50' },
+    ...(isAdmin ? [{ to: '/settings', label: 'Staff, GST & Backups', sub: 'Roles & cloud status', icon: ShieldCheck, accent: 'text-slate-700 bg-slate-100' }] : []),
   ];
 
   return (
@@ -259,27 +260,33 @@ export default function MorePage() {
       <h1 className="text-2xl font-bold text-brand-900">More</h1>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <button onClick={openAddShop} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-800">
-            <Plus className="h-5 w-5" />
-          </div>
-          <span className="text-xs font-bold text-slate-900">Add Shop</span>
-        </button>
+      <div className={`grid gap-2.5 ${canSell && isAdmin ? 'grid-cols-2 sm:grid-cols-4' : canSell ? 'grid-cols-3' : 'grid-cols-1'}`}>
+        {canSell && (
+          <button onClick={openAddShop} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-800">
+              <Plus className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-900">Add Shop</span>
+          </button>
+        )}
 
-        <button onClick={() => setShowReturnModal(true)} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
-            <RotateCcw className="h-5 w-5" />
-          </div>
-          <span className="text-xs font-bold text-slate-900">Returns</span>
-        </button>
+        {canSell && (
+          <button onClick={() => setShowReturnModal(true)} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+              <RotateCcw className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-900">Returns</span>
+          </button>
+        )}
 
-        <button onClick={runBackup} disabled={backingUp} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98] disabled:opacity-50">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-            <Database className="h-5 w-5" />
-          </div>
-          <span className="text-xs font-bold text-slate-900">{backingUp ? 'Saving...' : 'Backup'}</span>
-        </button>
+        {isAdmin && (
+          <button onClick={runBackup} disabled={backingUp} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98] disabled:opacity-50">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+              <Database className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-900">{backingUp ? 'Saving...' : 'Backup'}</span>
+          </button>
+        )}
 
         <button onClick={() => exportExcel('outstanding_credit')} disabled={exporting} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98] disabled:opacity-50">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
@@ -307,40 +314,42 @@ export default function MorePage() {
         ))}
       </div>
 
-      {/* Edit Shops & Reminder Days */}
-      <div className="card overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-          <Bell className="h-4 w-4 text-gold-500" />
-          <h2 className="text-sm font-bold text-brand-900">Edit Shops & Reminder Days</h2>
-        </div>
-        <div className="divide-y divide-slate-100">
-          {shops.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => openEditShop(s)}
-              className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-slate-50"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-slate-900">
-                  {s.name}{' '}
-                  {s.is_active === false && (
-                    <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                      Inactive
-                    </span>
-                  )}
-                </p>
-                <p className="text-xs text-slate-500">{s.place} · Every {s.reminder_days || 26} days</p>
+      {/* Edit Shops & Reminder Days (Sales & Admin only) */}
+      {canSell && (
+        <div className="card overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+            <Bell className="h-4 w-4 text-gold-500" />
+            <h2 className="text-sm font-bold text-brand-900">Edit Shops & Reminder Days</h2>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {shops.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => openEditShop(s)}
+                className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-slate-50"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">
+                    {s.name}{' '}
+                    {s.is_active === false && (
+                      <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Inactive
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-500">{s.place} · Every {s.reminder_days || 26} days</p>
+                </div>
+                <Pencil className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            ))}
+            {!shops.length && (
+              <div className="px-4 py-6 text-center text-xs text-slate-400">
+                No shops yet. Tap &ldquo;Add Shop&rdquo; above to get started.
               </div>
-              <Pencil className="h-4 w-4 shrink-0 text-slate-400" />
-            </button>
-          ))}
-          {!shops.length && (
-            <div className="px-4 py-6 text-center text-xs text-slate-400">
-              No shops yet. Tap &ldquo;Add Shop&rdquo; above to get started.
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Phone Push Notifications */}
       <div className="card space-y-3 p-4">

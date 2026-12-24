@@ -170,14 +170,16 @@ export default function ProductsPage() {
         title="Products & Pricing"
         subtitle="Manage product details, box conversions, and shop-specific prices"
         actions={
-          <>
-            <button onClick={() => setShowPriceModal(true)} className="btn-secondary">
-              <Tag className="h-4 w-4" /> Shop Special Price
-            </button>
-            <button onClick={openAddProduct} className="btn-primary">
-              <Plus className="h-4 w-4" /> Add Product
-            </button>
-          </>
+          isAdmin ? (
+            <>
+              <button onClick={() => setShowPriceModal(true)} className="btn-secondary">
+                <Tag className="h-4 w-4" /> Shop Special Price
+              </button>
+              <button onClick={openAddProduct} className="btn-primary">
+                <Plus className="h-4 w-4" /> Add Product
+              </button>
+            </>
+          ) : null
         }
       />
 

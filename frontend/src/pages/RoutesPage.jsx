@@ -12,11 +12,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, todayISO } from '../lib/format';
 import { Badge, EmptyState, Modal, PageHeader } from '../components/UI';
 
 export default function RoutesPage() {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('ADMIN');
+  const canManage = hasRole('ADMIN', 'SALES');
   const { notify } = useToast();
   const [routes, setRoutes] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -153,9 +157,11 @@ export default function RoutesPage() {
               value={visitDate}
               onChange={(e) => setVisitDate(e.target.value)}
             />
-            <button onClick={() => setShowCreate(true)} className="btn-primary">
-              <Plus className="h-4 w-4" /> New Route
-            </button>
+            {isAdmin && (
+              <button onClick={() => setShowCreate(true)} className="btn-primary">
+                <Plus className="h-4 w-4" /> New Route
+              </button>
+            )}
           </>
         }
       />
@@ -197,9 +203,11 @@ export default function RoutesPage() {
                   <h2 className="text-base font-bold text-slate-900">{detail.name}</h2>
                   <p className="text-xs text-slate-500">{detail.description || 'Ordered shop visit sequence'}</p>
                 </div>
-                <button onClick={() => setShowAddShop(true)} className="btn-secondary text-xs">
-                  <Plus className="h-3.5 w-3.5" /> Add Shop to Route
-                </button>
+                {canManage && (
+                  <button onClick={() => setShowAddShop(true)} className="btn-secondary text-xs">
+                    <Plus className="h-3.5 w-3.5" /> Add Shop to Route
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2.5">
@@ -252,31 +260,33 @@ export default function RoutesPage() {
                         <ClipboardList className="h-3.5 w-3.5" /> Open Shop
                       </Link>
 
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          onClick={() => moveShop(idx, -1)}
-                          disabled={idx === 0}
-                          className="rounded p-1 text-slate-500 hover:bg-white disabled:opacity-30"
-                          title="Move up"
-                        >
-                          <ArrowUp className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => moveShop(idx, 1)}
-                          disabled={idx === detail.route_shops.length - 1}
-                          className="rounded p-1 text-slate-500 hover:bg-white disabled:opacity-30"
-                          title="Move down"
-                        >
-                          <ArrowDown className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => handleRemoveShop(rs)}
-                          className="rounded p-1 text-rose-500 hover:bg-rose-50"
-                          title="Remove from route"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
+                      {canManage && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            onClick={() => moveShop(idx, -1)}
+                            disabled={idx === 0}
+                            className="rounded p-1 text-slate-500 hover:bg-white disabled:opacity-30"
+                            title="Move up"
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => moveShop(idx, 1)}
+                            disabled={idx === detail.route_shops.length - 1}
+                            className="rounded p-1 text-slate-500 hover:bg-white disabled:opacity-30"
+                            title="Move down"
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleRemoveShop(rs)}
+                            className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                            title="Remove from route"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

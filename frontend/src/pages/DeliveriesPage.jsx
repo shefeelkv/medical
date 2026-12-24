@@ -3,12 +3,15 @@ import { useSearchParams } from 'react-router-dom';
 import { Truck, CheckCircle2 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, EmptyState, Modal, PageHeader } from '../components/UI';
 
 export default function DeliveriesPage() {
   const [searchParams] = useSearchParams();
+  const { hasRole } = useAuth();
+  const canDeliver = hasRole('ADMIN', 'DELIVERY');
   const { notify } = useToast();
   const [pendingOrders, setPendingOrders] = useState(() => readCache('deliveries_pending') || []);
   const [deliveries, setDeliveries] = useState(() => readCache('deliveries_recent') || []);
@@ -145,9 +148,11 @@ export default function DeliveriesPage() {
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
                   <span className="text-sm font-bold text-slate-900">{formatCurrency(o.total_amount)}</span>
-                  <button onClick={() => openDeliverModal(o)} className="btn-primary px-3 py-1.5 text-xs">
-                    <Truck className="h-3.5 w-3.5" /> Record Delivery
-                  </button>
+                  {canDeliver && (
+                    <button onClick={() => openDeliverModal(o)} className="btn-primary px-3 py-1.5 text-xs">
+                      <Truck className="h-3.5 w-3.5" /> Record Delivery
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Plus, AlertTriangle, Clock, Search, PackagePlus } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, Modal, SkeletonRows } from '../components/UI';
 
 export default function SimpleStockPage() {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('ADMIN');
   const { notify } = useToast();
   const [tab, setTab] = useState('stock'); // stock | batches | purchases | summary
   const [dateSummary, setDateSummary] = useState(() => readCache('stock_date_summary'));
@@ -250,11 +253,11 @@ export default function SimpleStockPage() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-white p-1.5 shadow-card">
+      <div className={`grid gap-1 rounded-2xl bg-white p-1.5 shadow-card ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'}`}>
         {[
           { id: 'stock', label: 'Current' },
           { id: 'batches', label: 'Batches' },
-          { id: 'purchases', label: 'Buy' },
+          ...(isAdmin ? [{ id: 'purchases', label: 'Buy' }] : []),
           { id: 'summary', label: 'Summary' },
         ].map((t) => (
           <button
@@ -309,17 +312,19 @@ export default function SimpleStockPage() {
                     )}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddProd(p);
-                    setAddUnit(p.box_conversion_qty > 1 ? 'BOX' : 'PIECE');
-                    setAddQty('1');
-                  }}
-                  className="btn-primary shrink-0 px-3.5 py-2.5 text-xs font-bold"
-                >
-                  <Plus className="h-4 w-4" /> Add
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddProd(p);
+                      setAddUnit(p.box_conversion_qty > 1 ? 'BOX' : 'PIECE');
+                      setAddQty('1');
+                    }}
+                    className="btn-primary shrink-0 px-3.5 py-2.5 text-xs font-bold"
+                  >
+                    <Plus className="h-4 w-4" /> Add
+                  </button>
+                )}
               </div>
             ))}
             {!products.length && (

@@ -155,6 +155,8 @@ export default function SimpleShopScreen() {
   const navigate = useNavigate();
   const { hasRole } = useAuth();
   const isAdmin = hasRole('ADMIN');
+  const canSell = hasRole('ADMIN', 'SALES');
+  const canDeliver = hasRole('ADMIN', 'DELIVERY');
   const { notify } = useToast();
 
   const [step, setStep] = useState(1); // 1 Order | 2 Delivery & Payment | 3 Bill
@@ -798,19 +800,21 @@ export default function SimpleShopScreen() {
             <Phone className="h-4 w-4" />
           </a>
         )}
-        <button
-          type="button"
-          onClick={() => setShowMoreMenu(true)}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600"
-          title="More"
-        >
-          <MoreVertical className="h-4 w-4" />
-        </button>
+        {(canSell || isAdmin) && (
+          <button
+            type="button"
+            onClick={() => setShowMoreMenu(true)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600"
+            title="More"
+          >
+            <MoreVertical className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Top To collect / To give + Quick Collect Payment & History */}
       {step === 1 && (
-        <div className="grid grid-cols-3 gap-2">
+        <div className={`grid gap-2 ${canSell ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <div className="card p-2.5 text-center">
             <p className="text-[10px] font-bold uppercase text-slate-400">
               {oldBalance >= 0 ? 'To collect' : 'To give'}
@@ -819,13 +823,15 @@ export default function SimpleShopScreen() {
               {money(Math.abs(oldBalance))}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowPayModal(true)}
-            className="card flex items-center justify-center p-2.5 text-xs font-bold text-brand-800 hover:bg-brand-50"
-          >
-            Collect payment
-          </button>
+          {canSell && (
+            <button
+              type="button"
+              onClick={() => setShowPayModal(true)}
+              className="card flex items-center justify-center p-2.5 text-xs font-bold text-brand-800 hover:bg-brand-50"
+            >
+              Collect payment
+            </button>
+          )}
           <button
             type="button"
             onClick={openHistory}
@@ -837,7 +843,8 @@ export default function SimpleShopScreen() {
       )}
 
       {/* Step Bar: 1 Order > 2 Delivery & Payment > 3 Bill */}
-      <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-[11px] font-bold shadow-card">
+      {(canSell || step > 1) && (
+        <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-[11px] font-bold shadow-card">
         <span className={step === 1 ? 'text-brand-800' : step > 1 ? 'text-emerald-700' : 'text-slate-400'}>
           1 Order
         </span>
@@ -849,7 +856,8 @@ export default function SimpleShopScreen() {
         <span className={step === 3 ? 'text-brand-800' : 'text-slate-400'}>
           3 Bill
         </span>
-      </div>
+        </div>
+      )}
 
       {step === 1 && (
         <>
@@ -885,13 +893,15 @@ export default function SimpleShopScreen() {
                             {o.status === 'PARTIALLY_DELIVERED' ? 'Partially delivered' : 'Pending delivery'}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openDeliverPending(o)}
-                          className="btn-primary shrink-0 px-3.5 py-2 text-xs font-bold"
-                        >
-                          <Truck className="h-3.5 w-3.5" /> Deliver
-                        </button>
+                        {canDeliver && (
+                          <button
+                            type="button"
+                            onClick={() => openDeliverPending(o)}
+                            className="btn-primary shrink-0 px-3.5 py-2 text-xs font-bold"
+                          >
+                            <Truck className="h-3.5 w-3.5" /> Deliver
+                          </button>
+                        )}
                       </div>
                       <div className="space-y-0.5 text-xs text-slate-700">
                         {pendItems.map((i) => (
@@ -913,6 +923,8 @@ export default function SimpleShopScreen() {
             </div>
           )}
 
+          {canSell ? (
+            <>
           {/* New Order Header when pending orders exist */}
           {pendingOrders.length > 0 && (
             <p className="pt-1 text-xs font-bold uppercase tracking-wide text-slate-500">
@@ -1023,6 +1035,15 @@ export default function SimpleShopScreen() {
               </div>
             </div>
           )}
+            </>
+          ) : pendingOrders.length === 0 ? (
+            <div className="card p-6 text-center">
+              <p className="text-sm font-bold text-slate-800">No pending deliveries</p>
+              <p className="mt-1 text-xs text-slate-500">
+                ഈ shop-ലേക്ക് delivery ചെയ്യാനുള്ള pending orders ഒന്നുമില്ല.
+              </p>
+            </div>
+          ) : null}
         </>
       )}
 
@@ -1730,7 +1751,7 @@ export default function SimpleShopScreen() {
                         {h.type === 'PAYMENT' ? 'View / Share Receipt' : 'View / Share Bill'}
                       </button>
                     )}
-                    {h.type === 'ORDER' && h.status === 'DELIVERED' && (
+                    {canSell && h.type === 'ORDER' && h.status === 'DELIVERED' && (
                       <>
                         <button
                           type="button"
@@ -1765,7 +1786,7 @@ export default function SimpleShopScreen() {
                         </button>
                       </>
                     )}
-                    {h.type === 'ORDER' && h.status !== 'DELIVERED' && h.status !== 'CANCELLED' && (
+                    {canSell && h.type === 'ORDER' && h.status !== 'DELIVERED' && h.status !== 'CANCELLED' && (
                       <button
                         type="button"
                         onClick={() => handleCancelOrder(h.id, h.title)}

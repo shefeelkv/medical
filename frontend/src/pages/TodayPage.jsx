@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate } from '../lib/format';
 import { Modal, SkeletonRows } from '../components/UI';
@@ -62,6 +63,9 @@ function shortDate(iso) {
 }
 
 export default function TodayPage() {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('ADMIN');
+  const canSell = hasRole('ADMIN', 'SALES');
   const { notify } = useToast();
   const [summary, setSummary] = useState(() => readCache('today_summary'));
   const [stockInfo, setStockInfo] = useState(() => readCache('stock_summary'));
@@ -439,7 +443,7 @@ export default function TodayPage() {
       ) : (
         <>
           {/* First-time Setup Card (shown until all 3 steps are done) */}
-          {!setupDone && (
+          {isAdmin && !setupDone && (
             <div className="card space-y-3 border-gold-300 bg-gold-50/70 p-4">
               <p className="text-sm font-bold text-brand-900">തുടങ്ങാം · Quick Setup</p>
               <div className="space-y-2">
@@ -470,10 +474,14 @@ export default function TodayPage() {
           {!shops.length ? (
             <div className="card p-8 text-center">
               <p className="text-base font-bold text-slate-800">Shops ഒന്നുമില്ല</p>
-              <p className="mt-1 text-sm text-slate-500">ആദ്യം ഒരു shop ചേർക്കുക.</p>
-              <Link to="/more" className="btn-primary mt-4 px-6 py-3 text-base">
-                Shop ചേർക്കുക
-              </Link>
+              <p className="mt-1 text-sm text-slate-500">
+                {canSell ? 'ആദ്യം ഒരു shop ചേർക്കുക.' : 'Admin / Sales ടീം shops ചേർത്താൽ ഇവിടെ കാണാം.'}
+              </p>
+              {canSell && (
+                <Link to="/more" className="btn-primary mt-4 px-6 py-3 text-base">
+                  Shop ചേർക്കുക
+                </Link>
+              )}
             </div>
           ) : (
             <>
@@ -525,15 +533,17 @@ export default function TodayPage() {
                       {renderDueBadge(nextShop)}
                     </div>
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openReminder(nextShop)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
-                        title="Set custom reminder days"
-                      >
-                        <Clock className="h-3.5 w-3.5" />
-                        {nextShop.reminder_days || 26}d
-                      </button>
+                      {canSell && (
+                        <button
+                          type="button"
+                          onClick={() => openReminder(nextShop)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+                          title="Set custom reminder days"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          {nextShop.reminder_days || 26}d
+                        </button>
+                      )}
                       {!nextShop.is_due && pinnedSet.has(Number(nextShop.id)) && (
                         <button
                           type="button"
@@ -721,7 +731,9 @@ export default function TodayPage() {
                     <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
                       Upcoming Shops ({upcoming.length})
                     </p>
-                    <p className="text-[11px] text-slate-400">▲ മുകളിലേക്ക് · ⏱ Days</p>
+                    <p className="text-[11px] text-slate-400">
+                      {canSell ? '▲ മുകളിലേക്ക് · ⏱ Days' : '▲ മുകളിലേക്ക്'}
+                    </p>
                   </div>
 
                   {upcoming.map((s) => (
@@ -752,15 +764,17 @@ export default function TodayPage() {
                       </Link>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openReminder(s)}
-                          className="flex h-9 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
-                          title="Set custom reminder days"
-                          aria-label={`Set reminder for ${s.name}`}
-                        >
-                          <Clock className="h-3.5 w-3.5" />
-                        </button>
+                        {canSell && (
+                          <button
+                            type="button"
+                            onClick={() => openReminder(s)}
+                            className="flex h-9 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
+                            title="Set custom reminder days"
+                            aria-label={`Set reminder for ${s.name}`}
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => bringToTop(s)}
