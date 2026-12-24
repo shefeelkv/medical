@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import { getQueuedOrders, removeQueuedOrder, saveCache } from '../lib/offlineDb';
+import { clearCache, writeCache } from '../lib/swrCache';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Today', icon: CalendarCheck, end: true },
@@ -43,15 +44,37 @@ export default function Layout() {
       }
       const lastSync = Number(localStorage.getItem('last_snapshot_sync_at') || 0);
       if (force || queued.length > 0 || Date.now() - lastSync > 120000) {
-        const [sRes, pRes, rRes] = await Promise.all([
+        const [sRes, pRes, rRes, oRes] = await Promise.all([
           api.get('/shops/sync_snapshot/'),
           api.get('/products/sync_snapshot/'),
           api.get('/routes/?page_size=100'),
+          api.get('/orders/?pending=1&page_size=200'),
         ]);
+        const prodList = pRes.data.products || [];
+        const priceAll = pRes.data.shop_prices || {};
         await saveCache('shops', sRes.data);
-        await saveCache('products', pRes.data.products || []);
-        await saveCache('shop_prices', pRes.data.shop_prices || {});
+        await saveCache('products', prodList);
+        await saveCache('shop_prices', priceAll);
         await saveCache('routes', rRes.data.results || rRes.data);
+        writeCache('sync_products', prodList);
+        writeCache('sync_shop_prices', priceAll);
+
+        const pendOrders = (oRes.data?.results || oRes.data || []).filter(
+          (o) =>
+            ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
+            (o.total_pending_base || 0) > 0
+        );
+        writeCache('deliveries_pending', pendOrders);
+        const byShop = {};
+        for (const o of pendOrders) {
+          const sid = String(o.shop);
+          if (!byShop[sid]) byShop[sid] = [];
+          byShop[sid].push(o);
+        }
+        clearCache('pending_orders:');
+        for (const [sid, list] of Object.entries(byShop)) {
+          writeCache(`pending_orders:${sid}`, list);
+        }
         localStorage.setItem('last_snapshot_sync_at', String(Date.now()));
       }
       const remaining = await getQueuedOrders();

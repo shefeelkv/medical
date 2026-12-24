@@ -15,9 +15,14 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
     if not is_push_configured():
         return 0
     try:
+        from concurrent.futures import ThreadPoolExecutor
         from pywebpush import WebPushException, webpush
     except ImportError:
         logger.warning('pywebpush is not installed; skipping Web Push notification.')
+        return 0
+
+    subs = list(qs)
+    if not subs:
         return 0
 
     payload = json.dumps({
@@ -29,8 +34,8 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
         'badge': '/logo.png',
     })
     vapid_claims = {'sub': settings.VAPID_SUBJECT or 'mailto:admin@mysynergy.local'}
-    sent = 0
-    for sub in qs:
+
+    def _send_one(sub):
         try:
             webpush(
                 subscription_info={
@@ -41,8 +46,9 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
                 vapid_private_key=settings.VAPID_PRIVATE_KEY,
                 vapid_claims=vapid_claims,
                 ttl=86400,
+                timeout=3,
             )
-            sent += 1
+            return 1
         except WebPushException as exc:
             status_code = getattr(getattr(exc, 'response', None), 'status_code', None)
             if status_code in (404, 410):
@@ -50,9 +56,15 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
                 sub.save(update_fields=['is_active', 'updated_at'])
             else:
                 logger.warning('Web Push send failed (status=%s): %s', status_code, exc)
+            return 0
         except Exception as exc:
             logger.warning('Web Push error: %s', exc)
-    return sent
+            return 0
+
+    if len(subs) == 1:
+        return _send_one(subs[0])
+    with ThreadPoolExecutor(max_workers=min(4, len(subs))) as pool:
+        return sum(pool.map(_send_one, subs))
 
 
 def send_push_to_roles(role_codes, title: str, body: str, url: str = '/', tag: str = 'my-synergy') -> int:

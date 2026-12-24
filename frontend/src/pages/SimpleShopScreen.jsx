@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { getCache, queueOfflineOrder } from '../lib/offlineDb';
-import { clearCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate, todayISO } from '../lib/format';
@@ -113,7 +113,7 @@ export default function SimpleShopScreen() {
   const [historyItems, setHistoryItems] = useState([]);
 
   // Pending orders for this shop (order today -> deliver tomorrow or any later day)
-  const [pendingOrders, setPendingOrders] = useState([]);
+  const [pendingOrders, setPendingOrders] = useState(() => readCache(`pending_orders:${id}`) || []);
   const [deliverOrder, setDeliverOrder] = useState(null);
   const [deliverQtyMap, setDeliverQtyMap] = useState({});
   const [deliverPayAmount, setDeliverPayAmount] = useState('');
@@ -121,43 +121,72 @@ export default function SimpleShopScreen() {
   const [deliverSaving, setDeliverSaving] = useState(false);
 
   const load = async () => {
-    // Hydrate immediately from offline IndexedDB cache so opening a shop feels instant
-    const [cShops, cProducts, cPrices] = await Promise.all([
-      getCache('shops').catch(() => null),
-      getCache('products').catch(() => null),
-      getCache('shop_prices').catch(() => null),
-    ]);
-    const found = (cShops || []).find((s) => String(s.id) === String(id));
-    if (found) setShop(found);
-    if (cProducts?.length) setProducts(cProducts);
-    if (cPrices) setShopPriceMap(cPrices[String(id)] || cPrices[Number(id)] || {});
+    // 1. Synchronous 0ms hydration from memory/localStorage SWR cache (no waiting, no layout jump!)
+    const cachedShop = readCache(`shop_detail:${id}`);
+    const cachedProds = readCache('sync_products');
+    const cachedPriceAll = readCache('sync_shop_prices');
+    const cachedPending = readCache(`pending_orders:${id}`);
+    const cachedToday = readCache('today_summary');
+    if (cachedShop) setShop(cachedShop);
+    if (cachedProds?.length) setProducts(cachedProds);
+    if (cachedPriceAll) setShopPriceMap(cachedPriceAll[String(id)] || cachedPriceAll[Number(id)] || {});
+    if (Array.isArray(cachedPending)) setPendingOrders(cachedPending);
+    if (cachedToday?.shops) {
+      const up = cachedToday.shops.find((s) => !s.visited_today && String(s.id) !== String(id));
+      setNextShop(up || null);
+    }
 
+    // 2. Fallback to IndexedDB offline cache if SWR cache is cold
+    if (!cachedShop || !cachedProds?.length) {
+      const [cShops, cProducts, cPrices] = await Promise.all([
+        getCache('shops').catch(() => null),
+        getCache('products').catch(() => null),
+        getCache('shop_prices').catch(() => null),
+      ]);
+      const found = (cShops || []).find((s) => String(s.id) === String(id));
+      if (found && !cachedShop) setShop(found);
+      if (cProducts?.length && !cachedProds?.length) setProducts(cProducts);
+      if (cPrices && !cachedPriceAll) setShopPriceMap(cPrices[String(id)] || cPrices[Number(id)] || {});
+    }
+
+    // 3. Background refresh with lightweight ?pending=1 query (skips heavy due_today if cached!)
     if (navigator.onLine) {
       try {
-        const [sRes, snapRes, dueRes, ordRes] = await Promise.all([
+        const reqs = [
           api.get(`/shops/${id}/`),
           api.get('/products/sync_snapshot/'),
-          api.get('/shops/due_today/?view=summary'),
-          api.get(`/orders/?shop=${id}&page_size=50`),
-        ]);
+          api.get(`/orders/?shop=${id}&pending=1&page_size=50`),
+        ];
+        if (!cachedToday?.shops) reqs.push(api.get('/shops/due_today/?view=summary'));
+        const [sRes, snapRes, ordRes, dueRes] = await Promise.all(reqs);
+
         setShop(sRes.data);
+        writeCache(`shop_detail:${id}`, sRes.data);
         setRemDays(String(sRes.data.reminder_days || 26));
         setRemDate(sRes.data.next_visit_date || '');
-        setProducts(snapRes.data.products || []);
-        setShopPriceMap(
-          snapRes.data.shop_prices?.[String(id)] || snapRes.data.shop_prices?.[Number(id)] || {}
-        );
-        const upcoming = (dueRes.data?.shops || []).find(
-          (s) => !s.visited_today && String(s.id) !== String(id)
-        );
-        setNextShop(upcoming || null);
-        const allOrders = ordRes.data?.results || ordRes.data || [];
-        setPendingOrders(
-          allOrders.filter((o) =>
+
+        const prodList = snapRes.data.products || [];
+        const priceAll = snapRes.data.shop_prices || {};
+        setProducts(prodList);
+        writeCache('sync_products', prodList);
+        writeCache('sync_shop_prices', priceAll);
+        setShopPriceMap(priceAll[String(id)] || priceAll[Number(id)] || {});
+
+        if (dueRes?.data?.shops) {
+          writeCache('today_summary', dueRes.data);
+          const upcoming = dueRes.data.shops.find(
+            (s) => !s.visited_today && String(s.id) !== String(id)
+          );
+          setNextShop(upcoming || null);
+        }
+
+        const pendList = (ordRes.data?.results || ordRes.data || []).filter(
+          (o) =>
             ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
             (o.total_pending_base || 0) > 0
-          )
         );
+        setPendingOrders(pendList);
+        writeCache(`pending_orders:${id}`, pendList);
       } catch {
         // keep cached data if refresh fails
       }
@@ -169,7 +198,7 @@ export default function SimpleShopScreen() {
     setCart({});
     setSavedBill(null);
     setDeliverOrder(null);
-    setPendingOrders([]);
+    setPendingOrders(readCache(`pending_orders:${id}`) || []);
     load();
   }, [id]);
 
@@ -311,6 +340,8 @@ export default function SimpleShopScreen() {
       clearCache('shops_list');
       clearCache('today_summary');
       clearCache('stock_summary');
+      clearCache('deliveries_pending');
+      clearCache(`pending_orders:${id}`);
       notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
       load();
     } catch (err) {
@@ -430,6 +461,8 @@ export default function SimpleShopScreen() {
       clearCache('shops_list');
       clearCache('today_summary');
       clearCache('stock_summary');
+      clearCache('deliveries_pending');
+      clearCache(`pending_orders:${id}`);
       notify(`Delivery ${delRes.delivery_number} save ആയി`);
       load();
     } catch (err) {
@@ -497,6 +530,10 @@ export default function SimpleShopScreen() {
     try {
       await api.post(`/orders/${orderId}/cancel/`, { reason: 'Cancelled from shop history' });
       notify(`${orderNumber} cancelled & reversed`);
+      clearCache('shops_list');
+      clearCache('today_summary');
+      clearCache('deliveries_pending');
+      clearCache(`pending_orders:${id}`);
       openHistory();
       load();
     } catch (err) {

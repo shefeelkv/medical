@@ -97,6 +97,12 @@ class OrderViewSet(viewsets.ModelViewSet):
     search_fields = ['order_number', 'shop__name', 'shop__place', 'notes']
     filterset_fields = ['shop', 'route', 'status', 'order_date']
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.query_params.get('pending') == '1':
+            qs = qs.filter(status__in=['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'])
+        return qs
+
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         data = request.data

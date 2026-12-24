@@ -27,7 +27,7 @@ import {
   getPushState,
   sendTestNotification,
 } from '../lib/push';
-import { clearCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { todayISO } from '../lib/format';
@@ -39,8 +39,8 @@ export default function MorePage() {
   const { notify } = useToast();
   const navigate = useNavigate();
 
-  const [shops, setShops] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [shops, setShops] = useState(() => readCache('shops_list') || []);
+  const [products, setProducts] = useState(() => readCache('products_list') || []);
   const [showShopModal, setShowShopModal] = useState(false);
   const [editingShop, setEditingShop] = useState(null);
   const [shopForm, setShopForm] = useState({
@@ -57,8 +57,12 @@ export default function MorePage() {
       api.get('/shops/?page_size=200'),
       api.get('/products/?page_size=200'),
     ]);
-    setShops(sRes.data.results || sRes.data);
-    setProducts(pRes.data.results || pRes.data);
+    const sList = sRes.data.results || sRes.data;
+    const pList = pRes.data.results || pRes.data;
+    setShops(sList);
+    setProducts(pList);
+    writeCache('shops_list', sList);
+    writeCache('products_list', pList);
   };
 
   useEffect(() => {

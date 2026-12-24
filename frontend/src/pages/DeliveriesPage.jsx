@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Truck, CheckCircle2 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, EmptyState, Modal, PageHeader } from '../components/UI';
@@ -9,8 +10,8 @@ import { Badge, EmptyState, Modal, PageHeader } from '../components/UI';
 export default function DeliveriesPage() {
   const [searchParams] = useSearchParams();
   const { notify } = useToast();
-  const [pendingOrders, setPendingOrders] = useState([]);
-  const [deliveries, setDeliveries] = useState([]);
+  const [pendingOrders, setPendingOrders] = useState(() => readCache('deliveries_pending') || []);
+  const [deliveries, setDeliveries] = useState(() => readCache('deliveries_recent') || []);
   const [activeOrder, setActiveOrder] = useState(null);
   const [qtyMap, setQtyMap] = useState({});
   const [deliveryDate, setDeliveryDate] = useState(todayISO());
@@ -19,14 +20,19 @@ export default function DeliveriesPage() {
 
   const load = async () => {
     const [oRes, dRes] = await Promise.all([
-      api.get('/orders/?page_size=100'),
+      api.get('/orders/?pending=1&page_size=100'),
       api.get('/deliveries/?page_size=50'),
     ]);
-    const orders = (oRes.data.results || oRes.data).filter((o) =>
-      ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status)
+    const orders = (oRes.data.results || oRes.data).filter(
+      (o) =>
+        ['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'].includes(o.status) &&
+        (o.total_pending_base || 0) > 0
     );
+    const delList = dRes.data.results || dRes.data;
     setPendingOrders(orders);
-    setDeliveries(dRes.data.results || dRes.data);
+    setDeliveries(delList);
+    writeCache('deliveries_pending', orders);
+    writeCache('deliveries_recent', delList);
 
     const paramOrder = searchParams.get('order');
     if (paramOrder) {
