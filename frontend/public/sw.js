@@ -1,5 +1,5 @@
-const CACHE_NAME = 'vaidyaerp-shell-v2';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg', '/logo.png'];
+const CACHE_NAME = 'vaidyaerp-shell-v3';
+const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg', '/logo.png', '/notif-icon.png', '/notif-badge.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -39,10 +39,12 @@ self.addEventListener('push', (event) => {
     payload = { title: 'MY SYNERGY', body: event.data ? event.data.text() : '' };
   }
   const title = payload.title || 'MY SYNERGY';
+  const icon = !payload.icon || payload.icon === '/logo.png' ? '/notif-icon.png' : payload.icon;
+  const badge = !payload.badge || payload.badge === '/logo.png' ? '/notif-badge.png' : payload.badge;
   const options = {
     body: payload.body || '',
-    icon: payload.icon || '/logo.png',
-    badge: payload.badge || '/logo.png',
+    icon,
+    badge,
     tag: payload.tag || 'my-synergy',
     renotify: true,
     data: { url: payload.url || '/' },

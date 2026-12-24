@@ -152,6 +152,7 @@ export default function SimpleShopScreen() {
   const [amountReceived, setAmountReceived] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [saving, setSaving] = useState(false);
+  const [savingMode, setSavingMode] = useState(null); // 'order' | 'deliver' | null
   const [savedBill, setSavedBill] = useState(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [showGstin, setShowGstin] = useState(false);
@@ -354,7 +355,9 @@ export default function SimpleShopScreen() {
   const remainingBalance = totalDue - receivedNum;
 
   const submitBill = async (orderOnly = false) => {
+    if (saving) return;
     setSaving(true);
+    setSavingMode(orderOnly ? 'order' : 'deliver');
     try {
       const items = selectedList.map((x) => {
         const dQty = orderOnly
@@ -413,6 +416,7 @@ export default function SimpleShopScreen() {
       notify(extractErrorMessage(err), 'error');
     } finally {
       setSaving(false);
+      setSavingMode(null);
     }
   };
 
@@ -1125,18 +1129,18 @@ export default function SimpleShopScreen() {
               type="button"
               disabled={saving}
               onClick={() => submitBill(true)}
-              className="btn-gold w-full py-3.5 text-base font-bold"
+              className="btn-gold w-full py-3.5 text-base font-bold disabled:opacity-60"
             >
-              {saving ? 'Saving...' : 'Save Order Only (പിന്നീട് കൊടുക്കാൻ)'}
+              {savingMode === 'order' ? 'Saving...' : 'Save Order Only (പിന്നീട് കൊടുക്കാൻ)'}
             </button>
 
             <button
               type="button"
               disabled={saving}
               onClick={() => submitBill(false)}
-              className="btn-primary w-full py-3.5 text-base font-bold"
+              className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-60"
             >
-              {saving ? 'Saving...' : 'Deliver Now & Save (ഇപ്പോൾ കൊടുക്കുക)'}
+              {savingMode === 'deliver' ? 'Saving...' : 'Deliver Now & Save (ഇപ്പോൾ കൊടുക്കുക)'}
             </button>
           </div>
         </div>

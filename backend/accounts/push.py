@@ -30,8 +30,8 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
         'body': body,
         'url': url,
         'tag': tag,
-        'icon': '/logo.png',
-        'badge': '/logo.png',
+        'icon': '/notif-icon.png',
+        'badge': '/notif-badge.png',
     })
     vapid_claims = {'sub': settings.VAPID_SUBJECT or 'mailto:admin@mysynergy.local'}
 
