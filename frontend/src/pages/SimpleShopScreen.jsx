@@ -41,16 +41,28 @@ function formatBillDate(iso) {
   return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : String(iso);
 }
 
+function isPaymentReceipt(bill) {
+  return Boolean(
+    bill && (
+      bill.is_payment_receipt ||
+      (!bill.delivered_items?.length && !bill.pending_items?.length && Number(bill.amount_received) > 0)
+    )
+  );
+}
+
 function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
   const b = (text) => (plain ? text : `*${text}*`);
+  const receipt = isPaymentReceipt(bill);
   const lines = [
     b('MY SYNERGY'),
     `Changaramkulam, Malappuram Dt. 679575`,
     includeGstin ? `GSTIN: 32FKQPP8317A1Z3` : null,
     `Contact: +91 96567 13500`,
+    receipt ? b('PAYMENT RECEIPT') : null,
     `Shop: ${bill.shop_name}`,
     `Date: ${formatBillDate(bill.date)}`,
-    bill.order_number ? `Order: ${bill.order_number}` : null,
+    receipt && bill.payment_number ? `Receipt: ${bill.payment_number}` : null,
+    !receipt && bill.order_number ? `Order: ${bill.order_number}` : null,
     `----------------`,
     `പഴയ ബാക്കി: ${money(bill.old_balance)}`,
   ].filter(Boolean);
@@ -88,7 +100,13 @@ function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
   if (Number(bill.amount_received) > 0) {
     lines.push(`കിട്ടിയത് (${bill.payment_method || 'CASH'}): ${money(bill.amount_received)}`);
   }
+  if (receipt && bill.payment_notes) {
+    lines.push(`Note: ${bill.payment_notes}`);
+  }
   lines.push(b(`പുതിയ ബാക്കി: ${money(bill.new_balance)}`));
+  if (receipt && Number(bill.new_balance) <= 0) {
+    lines.push('Credit Balance Cleared.');
+  }
   return lines.join('\n');
 }
 
@@ -127,7 +145,7 @@ export default function SimpleShopScreen() {
 
   // Collect payment without new order + History modal
   const [showPayModal, setShowPayModal] = useState(false);
-  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH' });
+  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH', notes: '' });
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyItems, setHistoryItems] = useState(() => readCache(`shop_history:${id}`) || []);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -512,11 +530,12 @@ export default function SimpleShopScreen() {
   const downloadPdf = async (bill) => {
     setPdfLoading(true);
     try {
+      const receipt = isPaymentReceipt(bill);
       const res = await api.post(`/shops/${id}/bill_pdf/`, { ...bill, include_gstin: showGstin }, { responseType: 'blob' });
       const url = window.URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `bill_${shop.name.replace(/\s+/g, '_')}_${bill.date}.pdf`;
+      a.download = `${receipt ? 'receipt' : 'bill'}_${shop.name.replace(/\s+/g, '_')}_${bill.date}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
       notify('PDF download ആയി');
@@ -561,18 +580,44 @@ export default function SimpleShopScreen() {
     if (saving) return;
     setSaving(true);
     try {
-      await api.post('/finance/payments/', {
+      const payAmt = Number(payForm.amount);
+      const payDate = todayISO();
+      const prevBal = oldBalance;
+      const noteText = (payForm.notes || '').trim();
+      const { data: payRes } = await api.post('/finance/payments/', {
         shop: Number(id),
-        amount: Number(payForm.amount),
+        amount: payAmt,
         payment_method: payForm.method,
-        payment_date: todayISO(),
+        payment_date: payDate,
+        notes: noteText,
       });
-      notify('Payment save ആയി');
+      const receiptBill = {
+        title: `Payment Receipt (${payRes.payment_number})`,
+        is_payment_receipt: true,
+        shop_id: shop.id,
+        shop_name: shop.name,
+        shop_phone: shop.phone,
+        date: payDate,
+        payment_number: payRes.payment_number,
+        payment_method: payForm.method,
+        payment_notes: noteText,
+        old_balance: prevBal,
+        delivered_items: [],
+        delivered_total: 0,
+        pending_items: [],
+        amount_received: payAmt,
+        new_balance: prevBal - payAmt,
+      };
+      notify('Payment save ആയി · Receipt ready');
       clearCache(`shop_history:${id}`);
       clearCache('shops_list');
       clearCache('today_summary');
       setShowPayModal(false);
-      setPayForm({ amount: '', method: 'CASH' });
+      setPayForm({ amount: '', method: 'CASH', notes: '' });
+      setSavedBill(receiptBill);
+      setShowGstin(false);
+      setStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -1101,13 +1146,13 @@ export default function SimpleShopScreen() {
             />
           </label>
 
-          {/* ONE main button: Share bill */}
+          {/* ONE main button: Share bill / receipt */}
           <button
             type="button"
             onClick={() => shareWhatsApp(savedBill)}
             className="btn-gold w-full py-4 text-lg font-bold"
           >
-            <MessageCircle className="h-5 w-5" /> Share bill
+            <MessageCircle className="h-5 w-5" /> {isPaymentReceipt(savedBill) ? 'Share receipt' : 'Share bill'}
           </button>
 
           <button
@@ -1116,7 +1161,7 @@ export default function SimpleShopScreen() {
             onClick={() => downloadPdf(savedBill)}
             className="btn-secondary w-full py-3 text-sm font-bold"
           >
-            <Download className="h-4 w-4" /> PDF Bill
+            <Download className="h-4 w-4" /> {pdfLoading ? 'Generating PDF...' : isPaymentReceipt(savedBill) ? 'PDF Receipt' : 'PDF Bill'}
           </button>
 
           {/* Next shop button */}
@@ -1351,6 +1396,13 @@ export default function SimpleShopScreen() {
             value={payForm.amount}
             onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
           />
+          <input
+            type="text"
+            placeholder="Note (optional, e.g. Credit cleared)"
+            className="input py-2.5 text-sm"
+            value={payForm.notes}
+            onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+          />
           {oldBalance > 0 && (
             <button
               type="button"
@@ -1361,7 +1413,7 @@ export default function SimpleShopScreen() {
             </button>
           )}
           <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? 'Saving...' : 'Save & Generate Receipt'}
           </button>
         </form>
       </Modal>
@@ -1385,7 +1437,7 @@ export default function SimpleShopScreen() {
                     <p className="text-sm font-bold text-brand-800">{money(h.amount)}</p>
                   </div>
                   <div className="mt-2 flex gap-2">
-                    {h.type === 'BILL' && h.bill && (
+                    {(h.type === 'BILL' || h.type === 'PAYMENT') && h.bill && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1397,7 +1449,7 @@ export default function SimpleShopScreen() {
                         }}
                         className="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800"
                       >
-                        View / Share Bill
+                        {h.type === 'PAYMENT' ? 'View / Share Receipt' : 'View / Share Bill'}
                       </button>
                     )}
                     {h.type === 'ORDER' && h.status === 'DELIVERED' && (

@@ -290,9 +290,44 @@ class ShopViewSet(viewsets.ModelViewSet):
                 },
             })
 
+        # Compute historical before/after balance per payment in a single lightweight query
+        running_bal = Decimal('0.00')
+        payment_balances = {}
+        for le in (
+            shop.ledger_entries.order_by('entry_date', 'id')
+            .values('reference_type', 'reference_id', 'debit', 'credit')
+        ):
+            before = running_bal
+            running_bal += (le['debit'] or Decimal('0.00')) - (le['credit'] or Decimal('0.00'))
+            if le['reference_type'] == 'Payment' and le['reference_id']:
+                payment_balances[le['reference_id']] = (before, running_bal)
+
         payments = list(shop.payments.prefetch_related('reversals').order_by('-payment_date', '-id')[:40])
         for p in payments:
             is_reversed = bool(list(p.reversals.all()))
+            before_bal, after_bal = payment_balances.get(
+                str(p.id),
+                (current_balance + float(p.amount), current_balance),
+            )
+            bill_payload = None
+            if not p.is_reversal:
+                bill_payload = {
+                    'title': f'Payment Receipt ({p.payment_number})',
+                    'is_payment_receipt': True,
+                    'shop_id': shop.id,
+                    'shop_name': shop.name,
+                    'shop_phone': shop.phone,
+                    'date': p.payment_date.isoformat(),
+                    'payment_number': p.payment_number,
+                    'payment_method': p.payment_method,
+                    'payment_notes': p.notes or '',
+                    'old_balance': float(before_bal),
+                    'delivered_items': [],
+                    'delivered_total': 0,
+                    'pending_items': [],
+                    'amount_received': float(p.amount),
+                    'new_balance': float(after_bal),
+                }
             events.append({
                 'type': 'PAYMENT',
                 'id': p.id,
@@ -301,6 +336,7 @@ class ShopViewSet(viewsets.ModelViewSet):
                 'subtitle': f'{p.payment_method}' + (' · Reversed' if is_reversed else (' · Reversal' if p.is_reversal else '')),
                 'amount': float(p.amount),
                 'is_reversal': p.is_reversal,
+                'bill': bill_payload,
             })
 
         for r in shop.sales_returns.order_by('-return_date', '-id')[:40]:
@@ -676,14 +712,34 @@ class ShopViewSet(viewsets.ModelViewSet):
             elements.append(Paragraph(f"{settings.BUSINESS_ADDRESS}{gst_suffix}", sub_style))
             elements.append(Spacer(1, 12))
 
+        raw_date = str(bill.get('date') or timezone.localdate().isoformat())
+        parts = raw_date[:10].split('-')
+        display_date = f'{parts[2]}-{parts[1]}-{parts[0]}' if len(parts) == 3 else raw_date
+        is_receipt = bool(bill.get('is_payment_receipt')) or (
+            not bill.get('delivered_items')
+            and not bill.get('pending_items')
+            and float(bill.get('amount_received') or 0) > 0
+        )
+
+        if is_receipt:
+            elements.append(Paragraph('<b>PAYMENT RECEIPT</b>', ParagraphStyle(
+                'ReceiptHeading', parent=styles['Heading2'], textColor=colors.HexColor('#0f3d2e'),
+                fontSize=14, spaceAfter=6,
+            )))
+
         elements.extend([
             Paragraph(f'<b>Shop:</b> {shop.name} ({shop.place})', styles['Normal']),
-            Paragraph(f'<b>Phone:</b> {shop.phone} &nbsp;&nbsp; <b>Date:</b> {bill.get("date") or timezone.localdate().isoformat()}', styles['Normal']),
+            Paragraph(f'<b>Phone:</b> {shop.phone} &nbsp;&nbsp; <b>Date:</b> {display_date}', styles['Normal']),
         ])
         if bill.get('include_gstin') and settings.BUSINESS_GSTIN and header_img_path.exists():
             elements.append(Paragraph(f'<b>GSTIN:</b> {settings.BUSINESS_GSTIN}', styles['Normal']))
-        if bill.get('order_number'):
+        if is_receipt and bill.get('payment_number'):
+            elements.append(Paragraph(f'<b>Receipt No:</b> {bill.get("payment_number")}', styles['Normal']))
+        elif bill.get('order_number'):
             elements.append(Paragraph(f'<b>Order:</b> {bill.get("order_number")} &nbsp;&nbsp; <b>Bill:</b> {bill.get("delivery_number") or "—"}', styles['Normal']))
+        if is_receipt and bill.get('payment_notes'):
+            from html import escape
+            elements.append(Paragraph(f'<b>Note:</b> {escape(str(bill.get("payment_notes")))}', styles['Normal']))
         elements.append(Spacer(1, 14))
 
         rows = [['Item', 'Unit', 'Qty', 'Rate (Rs)', 'Total (Rs)']]
@@ -710,19 +766,29 @@ class ShopViewSet(viewsets.ModelViewSet):
             elements.append(t)
             elements.append(Spacer(1, 14))
 
-        summary = [
-            ['Old Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
-            ['Delivered Total', f"+ Rs {float(bill.get('delivered_total', 0)):.2f}"],
-            [f"Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
-            ['New Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
-        ]
+        if is_receipt:
+            summary = [
+                ['Previous Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
+                [f"Amount Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
+                ['Remaining Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
+            ]
+            last_idx = 2
+        else:
+            summary = [
+                ['Old Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
+                ['Delivered Total', f"+ Rs {float(bill.get('delivered_total', 0)):.2f}"],
+                [f"Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
+                ['New Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
+            ]
+            last_idx = 3
+
         st = Table(summary, colWidths=[375, 140])
         st.setStyle(TableStyle([
             ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
             ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('FONTNAME', (0, 3), (-1, 3), 'Helvetica-Bold'),
-            ('TEXTCOLOR', (0, 3), (-1, 3), colors.HexColor('#0f3d2e')),
-            ('LINEABOVE', (0, 3), (-1, 3), 1, colors.HexColor('#b88c2e')),
+            ('FONTNAME', (0, last_idx), (-1, last_idx), 'Helvetica-Bold'),
+            ('TEXTCOLOR', (0, last_idx), (-1, last_idx), colors.HexColor('#0f3d2e')),
+            ('LINEABOVE', (0, last_idx), (-1, last_idx), 1, colors.HexColor('#b88c2e')),
             ('TOPPADDING', (0, 0), (-1, -1), 5),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ]))
@@ -742,10 +808,15 @@ class ShopViewSet(viewsets.ModelViewSet):
             if p_total > 0:
                 elements.append(Paragraph(f"<b>Pending Total: Rs {p_total:.2f}</b>", sub_style))
 
+        if is_receipt and float(bill.get('new_balance', 0)) <= 0:
+            elements.append(Spacer(1, 14))
+            elements.append(Paragraph('<b>Credit Balance Cleared. Thank you!</b>', sub_style))
+
         doc.build(elements)
         buf.seek(0)
         resp = HttpResponse(buf.getvalue(), content_type='application/pdf')
-        resp['Content-Disposition'] = f'attachment; filename="bill_{shop.id}_{timezone.localdate().isoformat()}.pdf"'
+        prefix = 'receipt' if is_receipt else 'bill'
+        resp['Content-Disposition'] = f'attachment; filename="{prefix}_{shop.id}_{timezone.localdate().isoformat()}.pdf"'
         return resp
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
