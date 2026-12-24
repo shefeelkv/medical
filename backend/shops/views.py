@@ -660,13 +660,16 @@ class ShopViewSet(viewsets.ModelViewSet):
             elements.append(Spacer(1, 8))
         else:
             elements.append(Paragraph(settings.BUSINESS_NAME or 'MY SYNERGY', title_style))
-            elements.append(Paragraph(f"{settings.BUSINESS_ADDRESS} | GSTIN {settings.BUSINESS_GSTIN}", sub_style))
+            gst_suffix = f" | GSTIN {settings.BUSINESS_GSTIN}" if bill.get('include_gstin') and settings.BUSINESS_GSTIN else ''
+            elements.append(Paragraph(f"{settings.BUSINESS_ADDRESS}{gst_suffix}", sub_style))
             elements.append(Spacer(1, 12))
 
         elements.extend([
             Paragraph(f'<b>Shop:</b> {shop.name} ({shop.place})', styles['Normal']),
             Paragraph(f'<b>Phone:</b> {shop.phone} &nbsp;&nbsp; <b>Date:</b> {bill.get("date") or timezone.localdate().isoformat()}', styles['Normal']),
         ])
+        if bill.get('include_gstin') and settings.BUSINESS_GSTIN and header_img_path.exists():
+            elements.append(Paragraph(f'<b>GSTIN:</b> {settings.BUSINESS_GSTIN}', styles['Normal']))
         if bill.get('order_number'):
             elements.append(Paragraph(f'<b>Order:</b> {bill.get("order_number")} &nbsp;&nbsp; <b>Bill:</b> {bill.get("delivery_number") or "—"}', styles['Normal']))
         elements.append(Spacer(1, 14))
@@ -717,8 +720,15 @@ class ShopViewSet(viewsets.ModelViewSet):
         if pending:
             elements.append(Spacer(1, 14))
             elements.append(Paragraph('<b>Pending Items (not billed yet):</b>', styles['Normal']))
+            p_total = 0.0
             for p in pending:
-                elements.append(Paragraph(f"- {p.get('name')} ({p.get('qty')} {p.get('unit_type', 'pc')})", sub_style))
+                unit_lbl = 'box' if p.get('unit_type') == 'BOX' else (p.get('base_unit') or 'pc')
+                lt = float(p.get('line_total') or 0)
+                p_total += lt
+                suffix = f" — Rs {lt:.2f}" if lt > 0 else ''
+                elements.append(Paragraph(f"- {p.get('name')} ({p.get('qty')} {unit_lbl}){suffix}", sub_style))
+            if p_total > 0:
+                elements.append(Paragraph(f"<b>Pending Total: Rs {p_total:.2f}</b>", sub_style))
 
         doc.build(elements)
         buf.seek(0)

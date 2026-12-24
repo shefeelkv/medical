@@ -35,14 +35,21 @@ function money(val) {
   }).format(rounded);
 }
 
-function buildShareText(bill) {
+function formatBillDate(iso) {
+  if (!iso) return '';
+  const parts = String(iso).slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : String(iso);
+}
+
+function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
+  const b = (text) => (plain ? text : `*${text}*`);
   const lines = [
-    `*MY SYNERGY*`,
+    b('MY SYNERGY'),
     `Changaramkulam, Malappuram Dt. 679575`,
-    `GSTIN: 32FKQPP8317A1Z3`,
+    includeGstin ? `GSTIN: 32FKQPP8317A1Z3` : null,
     `Contact: +91 96567 13500`,
     `Shop: ${bill.shop_name}`,
-    `Date: ${bill.date}`,
+    `Date: ${formatBillDate(bill.date)}`,
     bill.order_number ? `Order: ${bill.order_number}` : null,
     `----------------`,
     `പഴയ ബാക്കി: ${money(bill.old_balance)}`,
@@ -50,7 +57,7 @@ function buildShareText(bill) {
 
   if (bill.delivered_items?.length) {
     lines.push('');
-    lines.push('*Delivered:*');
+    lines.push(b('Delivered:'));
     for (const i of bill.delivered_items) {
       const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
       lines.push(`• ${i.name} (${i.qty} ${unitLabel}) — ${money(i.line_total)}`);
@@ -60,9 +67,20 @@ function buildShareText(bill) {
 
   if (bill.pending_items?.length) {
     lines.push('');
-    lines.push('*Pending:*');
+    lines.push(b('Pending:'));
+    let pendingTotal = 0;
     for (const i of bill.pending_items) {
-      lines.push(`• ${i.name} (${i.qty} ${i.unit_type === 'BOX' ? 'box' : 'pc'})`);
+      const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
+      const lt = Number(i.line_total || 0);
+      pendingTotal += lt;
+      lines.push(
+        lt > 0
+          ? `• ${i.name} (${i.qty} ${unitLabel}) — ${money(lt)}`
+          : `• ${i.name} (${i.qty} ${unitLabel})`
+      );
+    }
+    if (pendingTotal > 0) {
+      lines.push(`Pending Total: ${money(pendingTotal)}`);
     }
   }
 
@@ -70,7 +88,7 @@ function buildShareText(bill) {
   if (Number(bill.amount_received) > 0) {
     lines.push(`കിട്ടിയത് (${bill.payment_method || 'CASH'}): ${money(bill.amount_received)}`);
   }
-  lines.push(`*പുതിയ ബാക്കി: ${money(bill.new_balance)}*`);
+  lines.push(b(`പുതിയ ബാക്കി: ${money(bill.new_balance)}`));
   return lines.join('\n');
 }
 
@@ -95,6 +113,7 @@ export default function SimpleShopScreen() {
   const [saving, setSaving] = useState(false);
   const [savedBill, setSavedBill] = useState(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [showGstin, setShowGstin] = useState(false);
 
   // Popovers / Modals
   const [keypadTarget, setKeypadTarget] = useState(null);
@@ -336,7 +355,9 @@ export default function SimpleShopScreen() {
       setCart({});
       setDeliveredMap({});
       setAmountReceived('');
+      setShowGstin(false);
       setStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       clearCache('shops_list');
       clearCache('today_summary');
       clearCache('stock_summary');
@@ -430,13 +451,23 @@ export default function SimpleShopScreen() {
         qty,
         unit_type: 'PIECE',
         base_unit: item.base_unit || 'pc',
+        unit_price: Number(item.unit_price || 0),
         line_total: qty * Number(item.unit_price || 0),
       }));
       const remainingItems = (deliverOrder.items || [])
         .map((item) => {
           const sent = Number(deliverQtyMap[item.id] ?? 0);
           const rem = Math.max(0, Number(item.base_quantity_pending || 0) - sent);
-          return rem > 0 ? { name: item.product_name, qty: rem, unit_type: 'PIECE' } : null;
+          return rem > 0
+            ? {
+                name: item.product_name,
+                qty: rem,
+                unit_type: 'PIECE',
+                base_unit: item.base_unit || 'pc',
+                unit_price: Number(item.unit_price || 0),
+                line_total: rem * Number(item.unit_price || 0),
+              }
+            : null;
         })
         .filter(Boolean);
 
@@ -457,7 +488,9 @@ export default function SimpleShopScreen() {
       setDeliverOrder(null);
       setDeliverQtyMap({});
       setDeliverPayAmount('');
+      setShowGstin(false);
       setStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       clearCache('shops_list');
       clearCache('today_summary');
       clearCache('stock_summary');
@@ -475,7 +508,7 @@ export default function SimpleShopScreen() {
   const downloadPdf = async (bill) => {
     setPdfLoading(true);
     try {
-      const res = await api.post(`/shops/${id}/bill_pdf/`, bill, { responseType: 'blob' });
+      const res = await api.post(`/shops/${id}/bill_pdf/`, { ...bill, include_gstin: showGstin }, { responseType: 'blob' });
       const url = window.URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
@@ -491,7 +524,7 @@ export default function SimpleShopScreen() {
   };
 
   const shareWhatsApp = (bill) => {
-    const text = encodeURIComponent(buildShareText(bill));
+    const text = encodeURIComponent(buildShareText(bill, { includeGstin: showGstin, plain: false }));
     const phone = String(bill.shop_phone || '').replace(/\D/g, '');
     const waPhone = phone.length === 10 ? `91${phone}` : phone;
     window.open(waPhone ? `https://wa.me/${waPhone}?text=${text}` : `https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
@@ -1013,8 +1046,21 @@ export default function SimpleShopScreen() {
           </div>
 
           <pre className="card whitespace-pre-wrap p-4 font-sans text-sm leading-relaxed text-slate-800">
-            {buildShareText(savedBill)}
+            {buildShareText(savedBill, { includeGstin: showGstin, plain: true })}
           </pre>
+
+          <label className="card flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm">
+            <div>
+              <p className="font-bold text-slate-800">Include GSTIN on bill</p>
+              <p className="text-[11px] text-slate-500">Optional · 32FKQPP8317A1Z3</p>
+            </div>
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-brand-800"
+              checked={showGstin}
+              onChange={(e) => setShowGstin(e.target.checked)}
+            />
+          </label>
 
           {/* ONE main button: Share bill */}
           <button
