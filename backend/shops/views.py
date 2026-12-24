@@ -565,6 +565,45 @@ class ShopViewSet(viewsets.ModelViewSet):
             summary=f'Quick bill {shop.name}: Delivered ₹{delivered_total}, Received ₹{amount_received}',
             request=request,
         )
+        shop_name_val = shop.name
+        shop_id_val = shop.id
+        order_no_val = order.order_number if order else ''
+        delivered_val = delivered_total
+        received_val = amount_received
+        pay_method_val = payment.payment_method if payment else ''
+        delivered_prod_ids = [oi.product_id for oi, _, _, _ in delivered_items_to_process] if order and valid_items and delivered_total > 0 else []
+
+        def _notify_quick_bill():
+            from accounts.push import notify_low_stock_products, send_push_to_roles
+            from products.models import Product as ProdModel
+            if order_no_val and delivered_val <= 0:
+                send_push_to_roles(
+                    ['ADMIN', 'DELIVERY'],
+                    title=f'New Pending Order: {shop_name_val}',
+                    body=f'{order_no_val} waiting for delivery',
+                    url=f'/shops/{shop_id_val}',
+                    tag=f'order-{order_no_val}',
+                )
+            elif delivered_val > 0:
+                send_push_to_roles(
+                    ['ADMIN'],
+                    title=f'Delivered: {shop_name_val}',
+                    body=f'Bill ₹{delivered_val}' + (f' · Paid ₹{received_val}' if received_val > 0 else ''),
+                    url=f'/shops/{shop_id_val}',
+                    tag=f'delivery-{order_no_val or shop_id_val}',
+                )
+                if delivered_prod_ids:
+                    notify_low_stock_products(ProdModel.objects.filter(id__in=delivered_prod_ids))
+            elif received_val > 0:
+                send_push_to_roles(
+                    ['ADMIN'],
+                    title=f'Payment Received: {shop_name_val}',
+                    body=f'₹{received_val} ({pay_method_val})',
+                    url=f'/shops/{shop_id_val}',
+                    tag=f'payment-{shop_id_val}',
+                )
+
+        transaction.on_commit(_notify_quick_bill)
         return Response(
             {
                 'shop_id': shop.id,

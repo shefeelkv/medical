@@ -1,0 +1,108 @@
+import json
+import logging
+
+from django.conf import settings
+from django.db.models import Q, Sum
+
+logger = logging.getLogger(__name__)
+
+
+def is_push_configured() -> bool:
+    return bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY)
+
+
+def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-synergy') -> int:
+    if not is_push_configured():
+        return 0
+    try:
+        from pywebpush import WebPushException, webpush
+    except ImportError:
+        logger.warning('pywebpush is not installed; skipping Web Push notification.')
+        return 0
+
+    payload = json.dumps({
+        'title': title,
+        'body': body,
+        'url': url,
+        'tag': tag,
+        'icon': '/logo.png',
+        'badge': '/logo.png',
+    })
+    vapid_claims = {'sub': settings.VAPID_SUBJECT or 'mailto:admin@mysynergy.local'}
+    sent = 0
+    for sub in qs:
+        try:
+            webpush(
+                subscription_info={
+                    'endpoint': sub.endpoint,
+                    'keys': {'p256dh': sub.p256dh, 'auth': sub.auth},
+                },
+                data=payload,
+                vapid_private_key=settings.VAPID_PRIVATE_KEY,
+                vapid_claims=vapid_claims,
+                ttl=86400,
+            )
+            sent += 1
+        except WebPushException as exc:
+            status_code = getattr(getattr(exc, 'response', None), 'status_code', None)
+            if status_code in (404, 410):
+                sub.is_active = False
+                sub.save(update_fields=['is_active', 'updated_at'])
+            else:
+                logger.warning('Web Push send failed (status=%s): %s', status_code, exc)
+        except Exception as exc:
+            logger.warning('Web Push error: %s', exc)
+    return sent
+
+
+def send_push_to_roles(role_codes, title: str, body: str, url: str = '/', tag: str = 'my-synergy') -> int:
+    try:
+        from .models import PushSubscription
+        q = Q(user__roles__code__in=list(role_codes))
+        if 'ADMIN' in role_codes:
+            q |= Q(user__is_superuser=True)
+        qs = (
+            PushSubscription.objects.filter(is_active=True, user__is_active=True)
+            .filter(q)
+            .distinct()
+        )
+        return _send_to_queryset(qs, title=title, body=body, url=url, tag=tag)
+    except Exception as exc:
+        logger.warning('send_push_to_roles failed: %s', exc)
+        return 0
+
+
+def send_push_to_user(user, title: str, body: str, url: str = '/', tag: str = 'my-synergy-test') -> int:
+    try:
+        from .models import PushSubscription
+        qs = PushSubscription.objects.filter(is_active=True, user=user)
+        return _send_to_queryset(qs, title=title, body=body, url=url, tag=tag)
+    except Exception as exc:
+        logger.warning('send_push_to_user failed: %s', exc)
+        return 0
+
+
+def notify_low_stock_products(products) -> None:
+    try:
+        low_names = []
+        seen = set()
+        for product in products:
+            if not product or product.id in seen:
+                continue
+            seen.add(product.id)
+            avail = product.stock_batches.aggregate(total=Sum('quantity_available'))['total'] or 0
+            if avail <= product.min_stock_level:
+                low_names.append(f'{product.name} ({avail} {product.base_unit})')
+        if low_names:
+            body = ', '.join(low_names[:3])
+            if len(low_names) > 3:
+                body += f' +{len(low_names) - 3} more'
+            send_push_to_roles(
+                ['ADMIN'],
+                title='Low Stock Alert',
+                body=body,
+                url='/stock',
+                tag='low-stock',
+            )
+    except Exception as exc:
+        logger.warning('notify_low_stock_products failed: %s', exc)

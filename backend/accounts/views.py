@@ -156,3 +156,81 @@ class UserViewSet(viewsets.ModelViewSet):
                 for u in qs
             ]
         )
+
+
+class PushVapidKeyView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from django.conf import settings
+        from .push import is_push_configured
+        return Response({
+            'configured': is_push_configured(),
+            'public_key': settings.VAPID_PUBLIC_KEY if is_push_configured() else '',
+        })
+
+
+class PushSubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .models import PushSubscription
+        endpoint = (request.data.get('endpoint') or '').strip()
+        keys = request.data.get('keys') or {}
+        p256dh = (keys.get('p256dh') or request.data.get('p256dh') or '').strip()
+        auth = (keys.get('auth') or request.data.get('auth') or '').strip()
+        if not endpoint or not p256dh or not auth:
+            return Response(
+                {'detail': 'endpoint, p256dh, and auth are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user_agent = (request.META.get('HTTP_USER_AGENT') or '')[:255]
+        sub, _ = PushSubscription.objects.update_or_create(
+            endpoint=endpoint,
+            defaults={
+                'user': request.user,
+                'p256dh': p256dh,
+                'auth': auth,
+                'user_agent': user_agent,
+                'is_active': True,
+            },
+        )
+        return Response({'id': sub.id, 'subscribed': True}, status=status.HTTP_201_CREATED)
+
+
+class PushUnsubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .models import PushSubscription
+        endpoint = (request.data.get('endpoint') or '').strip()
+        if endpoint:
+            PushSubscription.objects.filter(user=request.user, endpoint=endpoint).update(is_active=False)
+        else:
+            PushSubscription.objects.filter(user=request.user).update(is_active=False)
+        return Response({'subscribed': False})
+
+
+class PushTestView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .push import is_push_configured, send_push_to_user
+        if not is_push_configured():
+            return Response(
+                {'detail': 'Push notifications are not configured on the server yet (missing VAPID keys).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        sent = send_push_to_user(
+            request.user,
+            title='MY SYNERGY',
+            body='Test notification working! Alerts will appear here.',
+            url='/more',
+            tag='test-notification',
+        )
+        if sent == 0:
+            return Response(
+                {'detail': 'No active notification subscription found for this device. Enable notifications first.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({'sent': sent, 'detail': 'Test notification sent!'})

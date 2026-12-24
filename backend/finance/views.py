@@ -123,6 +123,20 @@ class PaymentViewSet(viewsets.ModelViewSet):
             new_data={'amount': str(payment.amount), 'method': payment.payment_method},
             request=request,
         )
+        shop_name_val = payment.shop.name
+        shop_id_val = payment.shop_id
+        pay_amt = payment.amount
+        pay_method = payment.payment_method
+        pay_no = payment.payment_number
+        transaction.on_commit(
+            lambda: __import__('accounts.push', fromlist=['send_push_to_roles']).send_push_to_roles(
+                ['ADMIN'],
+                title=f'Payment Received: {shop_name_val}',
+                body=f'₹{pay_amt} ({pay_method}) · {pay_no}',
+                url=f'/shops/{shop_id_val}',
+                tag=f'payment-{pay_no}',
+            )
+        )
         return Response(PaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])

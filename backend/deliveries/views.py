@@ -192,6 +192,33 @@ class DeliveryViewSet(viewsets.ModelViewSet):
                 },
                 request=request,
             )
+            del_no = delivery.delivery_number
+            ord_no = order.order_number
+            shop_name_val = order.shop.name
+            shop_id_val = order.shop_id
+            del_amt = total_delivered_value
+            del_prod_ids = [row.get('order_item') for row in items_input]
+            del_order_id = order.id
+
+            def _notify_delivery():
+                from accounts.push import notify_low_stock_products, send_push_to_roles
+                from products.models import Product as ProdModel
+                send_push_to_roles(
+                    ['ADMIN'],
+                    title=f'Delivery Completed: {shop_name_val}',
+                    body=f'{del_no} ({ord_no}) · ₹{del_amt}',
+                    url=f'/shops/{shop_id_val}',
+                    tag=f'delivery-{del_no}',
+                )
+                prod_ids = list(
+                    OrderItem.objects.filter(id__in=del_prod_ids, order_id=del_order_id)
+                    .values_list('product_id', flat=True)
+                    .distinct()
+                )
+                if prod_ids:
+                    notify_low_stock_products(ProdModel.objects.filter(id__in=prod_ids))
+
+            transaction.on_commit(_notify_delivery)
             return Response(DeliverySerializer(delivery).data, status=status.HTTP_201_CREATED)
 
         except (InsufficientStockError, ValueError) as exc:

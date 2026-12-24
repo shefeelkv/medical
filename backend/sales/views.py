@@ -160,6 +160,19 @@ class OrderViewSet(viewsets.ModelViewSet):
             new_data={'order_number': order.order_number, 'total': str(order.total_amount), 'status': order.status},
             request=request,
         )
+        shop_name = shop.name
+        order_no = order.order_number
+        order_total = order.total_amount
+        shop_id_val = shop.id
+        transaction.on_commit(
+            lambda: __import__('accounts.push', fromlist=['send_push_to_roles']).send_push_to_roles(
+                ['ADMIN', 'DELIVERY'],
+                title=f'New Order: {shop_name}',
+                body=f'{order_no} · ₹{order_total}',
+                url=f'/shops/{shop_id_val}',
+                tag=f'order-{order_no}',
+            )
+        )
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])

@@ -204,6 +204,11 @@ BUSINESS_GSTIN = os.getenv('BUSINESS_GSTIN', '32FKQPP8317A1Z3')
 BUSINESS_ADDRESS = os.getenv('BUSINESS_ADDRESS', 'Changaramkulam, Malappuram Dt. 679575')
 BUSINESS_PHONE = os.getenv('BUSINESS_PHONE', '+91 96567 13500')
 
+# Web Push Notifications (VAPID)
+VAPID_PUBLIC_KEY = os.getenv('VAPID_PUBLIC_KEY', '').strip()
+VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', '').strip()
+VAPID_SUBJECT = os.getenv('VAPID_SUBJECT', 'mailto:admin@mysynergy.local').strip()
+
 # Security hardening for production
 if not DEBUG:
     SECURE_BROWSER_XSS_FILTER = True
