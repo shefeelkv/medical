@@ -119,7 +119,7 @@ export default function NotificationBell({ compact = false }) {
   };
 
   useEffect(() => {
-    const t = setTimeout(fetchNotifications, 800);
+    const t = setTimeout(fetchNotifications, 2000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') fetchNotifications();
     };

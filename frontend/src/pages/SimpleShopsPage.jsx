@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api';
-import { getCache } from '../lib/offlineDb';
+import { getCache, saveCache } from '../lib/offlineDb';
 import { readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency } from '../lib/format';
@@ -10,12 +10,11 @@ import { SkeletonRows } from '../components/UI';
 
 function readInitialShops() {
   const direct = readCache('shops_list');
-  if (Array.isArray(direct) && direct.length) return direct;
-  const synced = readCache('sync_shops');
-  if (Array.isArray(synced) && synced.length) return synced;
-  const today = readCache('today_summary');
-  if (Array.isArray(today?.shops) && today.shops.length) return today.shops;
   if (Array.isArray(direct)) return direct;
+  const synced = readCache('sync_shops');
+  if (Array.isArray(synced)) return synced;
+  const today = readCache('today_summary');
+  if (Array.isArray(today?.shops)) return today.shops;
   return null;
 }
 
@@ -32,7 +31,7 @@ export default function SimpleShopsPage() {
     const hydrateAndRefresh = async () => {
       if (readInitialShops() === null) {
         const offlineShops = await getCache('shops').catch(() => null);
-        if (active && Array.isArray(offlineShops) && offlineShops.length) {
+        if (active && Array.isArray(offlineShops)) {
           setShops(offlineShops);
           setLoading(false);
         }
@@ -44,6 +43,7 @@ export default function SimpleShopsPage() {
         setShops(list);
         writeCache('shops_list', list);
         writeCache('sync_shops', list);
+        saveCache('shops', list).catch(() => {});
       } catch {
         // Keep cached shops visible if refresh fails
       } finally {

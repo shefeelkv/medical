@@ -16,7 +16,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
-import { getCache, queueOfflineOrder } from '../lib/offlineDb';
+import { getCache, queueOfflineOrder, removeCacheKey } from '../lib/offlineDb';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -1483,6 +1483,7 @@ export default function SimpleShopScreen() {
                   clearCache('shops_list');
                   clearCache('sync_shops');
                   clearCache('today_summary');
+                  removeCacheKey('shops');
                   navigate('/shops');
                 } catch (err) {
                   notify(extractErrorMessage(err), 'error');

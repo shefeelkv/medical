@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { saveCache } from '../lib/offlineDb';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate } from '../lib/format';
@@ -102,6 +103,7 @@ export default function TodayPage() {
         writeCache('today_summary', sRes.data);
         if (Array.isArray(sRes.data?.shops)) {
           writeCache('sync_shops', sRes.data.shops);
+          saveCache('shops', sRes.data.shops).catch(() => {});
           // Auto-clear pins for shops already completed today
           const doneIds = new Set(sRes.data.shops.filter((s) => s.visited_today).map((s) => Number(s.id)));
           if (doneIds.size > 0) {

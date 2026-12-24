@@ -21,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { removeCacheKey, saveCache } from '../lib/offlineDb';
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -59,7 +60,7 @@ export default function MorePage() {
   const load = async () => {
     try {
       const [sRes, pRes] = await Promise.all([
-        api.get('/shops/?page_size=200'),
+        api.get('/shops/?page_size=200&is_active=true'),
         api.get('/products/?page_size=200'),
       ]);
       const sList = sRes.data.results || sRes.data;
@@ -67,6 +68,8 @@ export default function MorePage() {
       setShops(sList);
       setProducts(pList);
       writeCache('shops_list', sList);
+      writeCache('sync_shops', sList);
+      saveCache('shops', sList).catch(() => {});
       writeCache('products_list', pList);
     } catch {
       // keep cached data on failure
@@ -151,7 +154,9 @@ export default function MorePage() {
       }
       setShowShopModal(false);
       clearCache('shops_list');
+      clearCache('sync_shops');
       clearCache('today_summary');
+      removeCacheKey('shops');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -173,6 +178,7 @@ export default function MorePage() {
       clearCache('shops_list');
       clearCache('sync_shops');
       clearCache('today_summary');
+      removeCacheKey('shops');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');

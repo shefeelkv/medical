@@ -35,6 +35,20 @@ export async function getCache(key) {
   });
 }
 
+export async function removeCacheKey(key) {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function queueOfflineOrder(orderDraft) {
   const db = await openDb();
   const payload = {
