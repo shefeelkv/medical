@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Bell, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
@@ -138,6 +139,15 @@ export default function NotificationBell({ compact = false }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
   const handleOpenDrawer = () => {
     setOpen(true);
     fetchNotifications();
@@ -198,69 +208,76 @@ export default function NotificationBell({ compact = false }) {
         )}
       </button>
 
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-start sm:justify-end sm:p-4"
-          onClick={() => setOpen(false)}
-        >
+      {open &&
+        createPortal(
           <div
-            className="flex max-h-[82vh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:mt-12 sm:max-w-sm sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[999] flex items-end justify-center bg-slate-900/45 backdrop-blur-[1px] sm:items-start sm:justify-end sm:p-4"
+            onClick={() => setOpen(false)}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div>
-                <h2 className="text-base font-bold text-brand-900">Notifications</h2>
-                {items.length > 0 && (
-                  <p className="text-[11px] text-slate-400">Swipe left or right to dismiss</p>
-                )}
+            <div
+              className="flex max-h-[82vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:mt-14 sm:max-w-sm sm:rounded-2xl sm:pb-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Mobile drag handle */}
+              <div className="flex justify-center pt-2.5 sm:hidden">
+                <span className="h-1 w-10 rounded-full bg-slate-200" />
               </div>
-              <div className="flex items-center gap-1.5">
-                {items.length > 0 && (
+
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <div>
+                  <h2 className="text-base font-bold text-brand-900">Notifications</h2>
+                  {items.length > 0 && (
+                    <p className="text-[11px] text-slate-400">Swipe left or right to dismiss</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {items.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={clearing}
+                      onClick={handleClearAll}
+                      className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      Clear all
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={clearing}
-                    onClick={handleClearAll}
-                    className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    onClick={() => setOpen(false)}
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                    aria-label="Close"
                   >
-                    Clear all
+                    <X className="h-5 w-5" />
                   </button>
+                </div>
+              </div>
+
+              <div className="flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+                {items.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                      <Bell className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-bold text-slate-700">No notifications</p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      New orders, deliveries, payments & alerts will show here.
+                    </p>
+                  </div>
+                ) : (
+                  items.map((item) => (
+                    <SwipeableNotificationItem
+                      key={item.id}
+                      item={item}
+                      onOpen={handleOpenItem}
+                      onDismiss={handleDismiss}
+                    />
+                  ))
                 )}
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-                  aria-label="Close"
-                >
-                  <X className="h-5 w-5" />
-                </button>
               </div>
             </div>
-
-            <div className="flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
-              {items.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-                    <Bell className="h-6 w-6" />
-                  </div>
-                  <p className="text-sm font-bold text-slate-700">No notifications</p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    New orders, deliveries, payments & alerts will show here.
-                  </p>
-                </div>
-              ) : (
-                items.map((item) => (
-                  <SwipeableNotificationItem
-                    key={item.id}
-                    item={item}
-                    onOpen={handleOpenItem}
-                    onDismiss={handleDismiss}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }
