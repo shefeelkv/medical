@@ -1295,11 +1295,14 @@ export default function SimpleShopScreen() {
                       const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
                       return (
                         <div key={idx} className="flex items-center justify-between gap-2 py-2 text-xs">
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold text-slate-900">{i.name}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {i.qty} {unitLabel}{Number(i.unit_price) > 0 ? ` × ${money(i.unit_price)}` : ''}
-                            </p>
+                          <div className="flex min-w-0 items-start gap-1.5">
+                            <span className="w-5 shrink-0 text-[11px] font-bold text-slate-400">{idx + 1}.</span>
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-slate-900">{i.name}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {i.qty} {unitLabel}{Number(i.unit_price) > 0 ? ` × ${money(i.unit_price)}` : ''}
+                              </p>
+                            </div>
                           </div>
                           <p className="shrink-0 font-bold text-slate-900">{money(i.line_total)}</p>
                         </div>
@@ -1321,7 +1324,10 @@ export default function SimpleShopScreen() {
                       const lt = Number(i.line_total || 0);
                       return (
                         <div key={idx} className="flex items-center justify-between gap-2">
-                          <span className="truncate">{i.name} ({i.qty} {unitLabel})</span>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="w-5 shrink-0 text-[11px] font-bold text-amber-700/80">{idx + 1}.</span>
+                            <span className="truncate">{i.name} ({i.qty} {unitLabel})</span>
+                          </span>
                           {lt > 0 && <span className="shrink-0 font-semibold">{money(lt)}</span>}
                         </div>
                       );
