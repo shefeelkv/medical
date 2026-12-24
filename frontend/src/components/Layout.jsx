@@ -144,7 +144,7 @@ export default function Layout() {
       <div className="lg:pl-56">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur lg:hidden">
           <div className="flex items-center">
-            <img src="/logo.png" alt="MY SYNERGY" className="h-8 w-auto object-contain" />
+            <img src="/logo.png" alt="MY SYNERGY" className="h-11 w-auto object-contain" />
           </div>
 
           {(!online || queueCount > 0) && (

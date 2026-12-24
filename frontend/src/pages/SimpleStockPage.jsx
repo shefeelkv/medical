@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, AlertTriangle, Clock, Search, PackagePlus } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
-import { readCache, writeCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, Modal, SkeletonRows } from '../components/UI';
@@ -34,16 +34,20 @@ export default function SimpleStockPage() {
   const [showWholesale, setShowWholesale] = useState(false);
   const [showConsignment, setShowConsignment] = useState(false);
   const [showSupplier, setShowSupplier] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [supForm, setSupForm] = useState({ name: '', phone: '' });
 
-  const [wsForm, setWsForm] = useState({
-    supplier: '', invoice_number: '', purchase_date: todayISO(), paid_amount: '0',
+  const makeWsForm = (supplier = '') => ({
+    supplier, invoice_number: '', purchase_date: todayISO(), paid_amount: '0',
     product: '', batch_number: '', expiry_date: '', unit_type: 'PIECE', quantity: '10', purchase_price: '',
   });
-  const [cgForm, setCgForm] = useState({
-    supplier: '', receipt_number: '', received_date: todayISO(),
+  const makeCgForm = (supplier = '') => ({
+    supplier, receipt_number: '', received_date: todayISO(),
     product: '', batch_number: '', expiry_date: '', received_qty: '10', unit_cost: '',
   });
+
+  const [wsForm, setWsForm] = useState(() => makeWsForm());
+  const [cgForm, setCgForm] = useState(() => makeCgForm());
 
   const loadBatches = async (filter = ownershipFilter) => {
     const bParams = filter ? `&ownership_type=${filter}` : '';
@@ -121,8 +125,15 @@ export default function SimpleStockPage() {
     return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
   });
 
+  const invalidateRelated = () => {
+    clearCache('today_summary');
+    clearCache('products_list');
+  };
+
   const handleQuickAdd = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/inventory/batches/quick_add/', {
         product: addProd.id,
@@ -131,14 +142,19 @@ export default function SimpleStockPage() {
       });
       notify(`Added stock for ${addProd.name}`);
       setAddProd(null);
+      invalidateRelated();
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleAddSupplier = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       const { data } = await api.post('/purchases/suppliers/', supForm);
       notify('Supplier added');
@@ -149,20 +165,24 @@ export default function SimpleStockPage() {
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const submitWholesale = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/purchases/wholesale/', {
         supplier: Number(wsForm.supplier),
-        invoice_number: wsForm.invoice_number,
+        invoice_number: wsForm.invoice_number.trim(),
         purchase_date: wsForm.purchase_date,
         paid_amount: Number(wsForm.paid_amount || 0),
         items: [{
           product: Number(wsForm.product),
-          batch_number: wsForm.batch_number || 'STOCK',
+          batch_number: wsForm.batch_number.trim() || 'STOCK',
           expiry_date: wsForm.expiry_date || null,
           unit_type: wsForm.unit_type,
           quantity: Number(wsForm.quantity),
@@ -171,22 +191,28 @@ export default function SimpleStockPage() {
       });
       notify('Wholesale purchase saved (Owned stock added)');
       setShowWholesale(false);
+      setWsForm(makeWsForm(wsForm.supplier));
+      invalidateRelated();
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const submitConsignment = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/purchases/consignments/', {
         supplier: Number(cgForm.supplier),
-        receipt_number: cgForm.receipt_number,
+        receipt_number: cgForm.receipt_number.trim(),
         received_date: cgForm.received_date,
         items: [{
           product: Number(cgForm.product),
-          batch_number: cgForm.batch_number || 'CONS',
+          batch_number: cgForm.batch_number.trim() || 'CONS',
           expiry_date: cgForm.expiry_date || null,
           received_qty: Number(cgForm.received_qty),
           unit_cost: Number(cgForm.unit_cost || 0),
@@ -194,9 +220,13 @@ export default function SimpleStockPage() {
       });
       notify('Consignment saved (kept separate from Owned stock)');
       setShowConsignment(false);
+      setCgForm(makeCgForm(cgForm.supplier));
+      invalidateRelated();
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -306,6 +336,11 @@ export default function SimpleStockPage() {
                 </button>
               </div>
             ))}
+            {!products.length && (
+              <div className="card p-8 text-center text-sm text-slate-500">
+                {search.trim() ? 'No matching products found.' : 'No products added yet.'}
+              </div>
+            )}
           </div>
         </div>
       ) : tab === 'batches' ? (
@@ -336,12 +371,17 @@ export default function SimpleStockPage() {
           ) : (
             <div className="space-y-2.5">
               {batches.map((b) => {
-                const nearExp = b.days_to_expiry !== null && b.days_to_expiry <= 60;
+                const isExpired = b.days_to_expiry !== null && b.days_to_expiry < 0;
+                const nearExp = b.days_to_expiry !== null && b.days_to_expiry >= 0 && b.days_to_expiry <= 60;
                 return (
                   <div
                     key={b.id}
                     className={`card flex items-center justify-between gap-3 p-4 ${
-                      nearExp ? 'border-rose-300 bg-rose-50/40' : ''
+                      isExpired
+                        ? 'border-rose-400 bg-rose-50/70'
+                        : nearExp
+                          ? 'border-rose-300 bg-rose-50/40'
+                          : ''
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -349,13 +389,19 @@ export default function SimpleStockPage() {
                       <p className="mt-0.5 text-xs text-slate-600">
                         Batch: <strong>{b.batch_number}</strong>
                         {b.expiry_date && (
-                          <span className={nearExp ? 'font-bold text-rose-700' : ''}>
-                            {' · '}Exp: {formatDate(b.expiry_date)} ({b.days_to_expiry}d)
+                          <span className={isExpired || nearExp ? 'font-bold text-rose-700' : ''}>
+                            {' · '}Exp: {formatDate(b.expiry_date)}{' '}
+                            {isExpired ? '(Expired)' : `(${b.days_to_expiry}d)`}
                           </span>
                         )}
                       </p>
-                      <div className="mt-1">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <Badge label={b.ownership_type} />
+                        {isExpired && (
+                          <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            EXPIRED
+                          </span>
+                        )}
                       </div>
                     </div>
                     <p className="shrink-0 text-lg font-bold text-brand-900">
@@ -435,18 +481,38 @@ export default function SimpleStockPage() {
           <div className="space-y-2.5">
             <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-brand-800">Wholesale Purchases (Owned)</h3>
             {wholesale.map((w) => (
-              <div key={w.id} className="card flex items-center justify-between p-4">
-                <div>
-                  <p className="text-sm font-bold text-slate-900">{w.supplier_name}</p>
-                  <p className="text-xs text-slate-500">{w.invoice_number} · {formatDate(w.purchase_date)}</p>
+              <div key={w.id} className="card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{w.supplier_name}</p>
+                    <p className="text-xs text-slate-500">{w.invoice_number} · {formatDate(w.purchase_date)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-bold text-brand-900">{formatCurrency(w.total_amount)}</p>
+                    <Badge label={w.payment_status} />
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-bold text-brand-900">{formatCurrency(w.total_amount)}</p>
-                  <Badge label={w.payment_status} />
-                </div>
+                {(w.items || []).length > 0 && (
+                  <div className="mt-2 space-y-0.5 text-xs text-slate-600">
+                    {w.items.map((i) => (
+                      <p key={i.id}>
+                        {i.product_name} ({i.batch_number}) — <strong>{i.base_quantity}</strong> units
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
-            {!wholesale.length && <p className="py-3 text-center text-xs text-slate-400">No wholesale purchases yet.</p>}
+            {!wholesale.length && (
+              <div className="py-3 text-center text-xs text-slate-400">
+                <p>No wholesale purchases yet.</p>
+                {(summary?.total_owned_units ?? 0) > 0 && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    (നിലവിലെ {summary.total_owned_units} Owned stock, Current tab-ലെ Quick Add / Opening Stock വഴി ചേർത്തതാണ്.)
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -475,7 +541,7 @@ export default function SimpleStockPage() {
       )}
 
       {/* Quick Add Stock Modal */}
-      <Modal open={Boolean(addProd)} onClose={() => setAddProd(null)} title={addProd ? `Add Stock: ${addProd.name}` : 'Add Stock'}>
+      <Modal open={Boolean(addProd)} onClose={() => !saving && setAddProd(null)} title={addProd ? `Add Stock: ${addProd.name}` : 'Add Stock'}>
         <form onSubmit={handleQuickAdd} className="space-y-4">
           {addProd?.box_conversion_qty > 1 && (
             <div className="grid grid-cols-2 gap-2">
@@ -490,13 +556,20 @@ export default function SimpleStockPage() {
           <div>
             <label className="label">Quantity</label>
             <input type="number" inputMode="numeric" min="1" required autoFocus className="input py-3 text-2xl font-bold" value={addQty} onChange={(e) => setAddQty(e.target.value)} />
+            {addProd && addUnit === 'BOX' && addProd.box_conversion_qty > 1 && (
+              <p className="mt-1 text-xs font-semibold text-brand-700">
+                = {Math.max(0, Number(addQty || 0)) * addProd.box_conversion_qty} {addProd.base_unit}
+              </p>
+            )}
           </div>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Add Stock</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Add Stock'}
+          </button>
         </form>
       </Modal>
 
       {/* Wholesale Modal */}
-      <Modal open={showWholesale} onClose={() => setShowWholesale(false)} title="Wholesale Purchase (Owned)">
+      <Modal open={showWholesale} onClose={() => !saving && setShowWholesale(false)} title="Wholesale Purchase (Owned)">
         <form onSubmit={submitWholesale} className="space-y-3">
           <div>
             <div className="mb-1 flex items-center justify-between">
@@ -511,7 +584,7 @@ export default function SimpleStockPage() {
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="label">Invoice # *</label>
-              <input className="input" required value={wsForm.invoice_number} onChange={(e) => setWsForm({ ...wsForm, invoice_number: e.target.value })} />
+              <input className="input" required placeholder="INV-001" value={wsForm.invoice_number} onChange={(e) => setWsForm({ ...wsForm, invoice_number: e.target.value })} />
             </div>
             <div>
               <label className="label">Date</label>
@@ -520,41 +593,91 @@ export default function SimpleStockPage() {
           </div>
           <div>
             <label className="label">Product *</label>
-            <select className="input" required value={wsForm.product} onChange={(e) => setWsForm({ ...wsForm, product: e.target.value })}>
+            <select
+              className="input"
+              required
+              value={wsForm.product}
+              onChange={(e) => {
+                const pid = e.target.value;
+                const prod = (summary?.products || []).find((p) => String(p.id) === pid);
+                setWsForm({
+                  ...wsForm,
+                  product: pid,
+                  unit_type: 'PIECE',
+                  purchase_price: prod && Number(prod.purchase_price) > 0 ? String(prod.purchase_price) : '',
+                });
+              }}
+            >
               <option value="">Select product...</option>
               {(summary?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="label">Batch # *</label>
-              <input className="input" required value={wsForm.batch_number} onChange={(e) => setWsForm({ ...wsForm, batch_number: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Expiry Date</label>
-              <input type="date" className="input" value={wsForm.expiry_date} onChange={(e) => setWsForm({ ...wsForm, expiry_date: e.target.value })} />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="label">Quantity *</label>
-              <input type="number" min="1" required className="input" value={wsForm.quantity} onChange={(e) => setWsForm({ ...wsForm, quantity: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Purchase Price (₹) *</label>
-              <input type="number" step="0.01" required className="input" value={wsForm.purchase_price} onChange={(e) => setWsForm({ ...wsForm, purchase_price: e.target.value })} />
-            </div>
-          </div>
+          {(() => {
+            const wsProd = (summary?.products || []).find((p) => String(p.id) === String(wsForm.product));
+            const conv = wsForm.unit_type === 'BOX' && wsProd ? wsProd.box_conversion_qty || 1 : 1;
+            const totalUnits = Math.max(0, Number(wsForm.quantity || 0)) * conv;
+            const estTotal = totalUnits * Number(wsForm.purchase_price || 0);
+            return (
+              <>
+                {wsProd?.box_conversion_qty > 1 && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWsForm({ ...wsForm, unit_type: 'PIECE' })}
+                      className={`rounded-xl py-2 text-xs font-bold ${wsForm.unit_type === 'PIECE' ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                      {wsProd.base_unit}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWsForm({ ...wsForm, unit_type: 'BOX' })}
+                      className={`rounded-xl py-2 text-xs font-bold ${wsForm.unit_type === 'BOX' ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                      Box (×{wsProd.box_conversion_qty})
+                    </button>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="label">Batch # *</label>
+                    <input className="input" required placeholder="B-001" value={wsForm.batch_number} onChange={(e) => setWsForm({ ...wsForm, batch_number: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Expiry Date</label>
+                    <input type="date" className="input" value={wsForm.expiry_date} onChange={(e) => setWsForm({ ...wsForm, expiry_date: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="label">Quantity *</label>
+                    <input type="number" min="1" required className="input" value={wsForm.quantity} onChange={(e) => setWsForm({ ...wsForm, quantity: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Price (₹ / {wsProd?.base_unit || 'unit'}) *</label>
+                    <input type="number" step="0.01" min="0" required className="input" value={wsForm.purchase_price} onChange={(e) => setWsForm({ ...wsForm, purchase_price: e.target.value })} />
+                  </div>
+                </div>
+                {estTotal > 0 && (
+                  <div className="flex justify-between rounded-xl bg-brand-50 px-3 py-2 text-xs font-bold text-brand-900">
+                    <span>Total ({totalUnits} {wsProd?.base_unit || 'units'})</span>
+                    <span>{formatCurrency(estTotal)}</span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div>
             <label className="label">Paid Amount (₹)</label>
-            <input type="number" step="0.01" className="input" value={wsForm.paid_amount} onChange={(e) => setWsForm({ ...wsForm, paid_amount: e.target.value })} />
+            <input type="number" step="0.01" min="0" className="input" value={wsForm.paid_amount} onChange={(e) => setWsForm({ ...wsForm, paid_amount: e.target.value })} />
           </div>
-          <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">Save Wholesale</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save Wholesale'}
+          </button>
         </form>
       </Modal>
 
       {/* Consignment Modal */}
-      <Modal open={showConsignment} onClose={() => setShowConsignment(false)} title="Consignment Receipt">
+      <Modal open={showConsignment} onClose={() => !saving && setShowConsignment(false)} title="Consignment Receipt">
         <form onSubmit={submitConsignment} className="space-y-3">
           <div>
             <div className="mb-1 flex items-center justify-between">
@@ -569,7 +692,7 @@ export default function SimpleStockPage() {
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="label">Receipt # *</label>
-              <input className="input" required value={cgForm.receipt_number} onChange={(e) => setCgForm({ ...cgForm, receipt_number: e.target.value })} />
+              <input className="input" required placeholder="CON-001" value={cgForm.receipt_number} onChange={(e) => setCgForm({ ...cgForm, receipt_number: e.target.value })} />
             </div>
             <div>
               <label className="label">Date</label>
@@ -578,7 +701,20 @@ export default function SimpleStockPage() {
           </div>
           <div>
             <label className="label">Product *</label>
-            <select className="input" required value={cgForm.product} onChange={(e) => setCgForm({ ...cgForm, product: e.target.value })}>
+            <select
+              className="input"
+              required
+              value={cgForm.product}
+              onChange={(e) => {
+                const pid = e.target.value;
+                const prod = (summary?.products || []).find((p) => String(p.id) === pid);
+                setCgForm({
+                  ...cgForm,
+                  product: pid,
+                  unit_cost: prod && Number(prod.purchase_price) > 0 ? String(prod.purchase_price) : '',
+                });
+              }}
+            >
               <option value="">Select product...</option>
               {(summary?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
@@ -586,7 +722,7 @@ export default function SimpleStockPage() {
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="label">Batch # *</label>
-              <input className="input" required value={cgForm.batch_number} onChange={(e) => setCgForm({ ...cgForm, batch_number: e.target.value })} />
+              <input className="input" required placeholder="C-001" value={cgForm.batch_number} onChange={(e) => setCgForm({ ...cgForm, batch_number: e.target.value })} />
             </div>
             <div>
               <label className="label">Expiry Date</label>
@@ -600,15 +736,17 @@ export default function SimpleStockPage() {
             </div>
             <div>
               <label className="label">Unit Cost (₹)</label>
-              <input type="number" step="0.01" className="input" value={cgForm.unit_cost} onChange={(e) => setCgForm({ ...cgForm, unit_cost: e.target.value })} />
+              <input type="number" step="0.01" min="0" className="input" value={cgForm.unit_cost} onChange={(e) => setCgForm({ ...cgForm, unit_cost: e.target.value })} />
             </div>
           </div>
-          <button type="submit" className="btn-gold w-full py-3.5 text-base font-bold">Save Consignment</button>
+          <button type="submit" disabled={saving} className="btn-gold w-full py-3.5 text-base font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save Consignment'}
+          </button>
         </form>
       </Modal>
 
       {/* Quick Supplier Modal */}
-      <Modal open={showSupplier} onClose={() => setShowSupplier(false)} title="Add Supplier">
+      <Modal open={showSupplier} onClose={() => !saving && setShowSupplier(false)} title="Add Supplier">
         <form onSubmit={handleAddSupplier} className="space-y-3">
           <div>
             <label className="label">Supplier Name *</label>
@@ -618,7 +756,9 @@ export default function SimpleStockPage() {
             <label className="label">Phone</label>
             <input className="input" inputMode="tel" value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} />
           </div>
-          <button type="submit" className="btn-primary w-full py-3 font-bold">Save Supplier</button>
+          <button type="submit" disabled={saving} className="btn-primary w-full py-3 font-bold disabled:opacity-50">
+            {saving ? 'Saving...' : 'Save Supplier'}
+          </button>
         </form>
       </Modal>
     </div>
