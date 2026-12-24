@@ -24,21 +24,32 @@ export default function TodayPage() {
 
   const load = () => {
     setLoadError(false);
-    if (!readCache('today_summary')) setLoading(true);
-    Promise.all([
-      api.get('/shops/due_today/?view=summary'),
-      api.get('/inventory/batches/summary/'),
-    ])
-      .then(([sRes, stRes]) => {
+    const hasCachedSummary = Boolean(readCache('today_summary'));
+    if (!hasCachedSummary) setLoading(true);
+
+    api
+      .get('/shops/due_today/?view=summary')
+      .then((sRes) => {
         setSummary(sRes.data);
-        setStockInfo(stRes.data);
         writeCache('today_summary', sRes.data);
-        writeCache('stock_summary', stRes.data);
+        if (Array.isArray(sRes.data?.shops)) {
+          writeCache('sync_shops', sRes.data.shops);
+        }
       })
       .catch(() => {
         if (!readCache('today_summary')) setLoadError(true);
       })
       .finally(() => setLoading(false));
+
+    api
+      .get('/inventory/batches/summary/')
+      .then((stRes) => {
+        setStockInfo(stRes.data);
+        writeCache('stock_summary', stRes.data);
+      })
+      .catch(() => {
+        // Keep cached stock info if background refresh fails
+      });
   };
 
   useEffect(() => {
@@ -46,9 +57,10 @@ export default function TodayPage() {
   }, []);
 
   const shops = summary?.shops || [];
-  const total = summary?.total_shops || 0;
-  const visited = summary?.visited_today || 0;
-  const overdue = summary?.overdue_count || 0;
+  const total = summary?.total_shops ?? 0;
+  const visited = summary?.visited_today ?? 0;
+  const overdue = summary?.overdue_count ?? 0;
+  const totalBal = Number(summary?.total_balance || 0);
   const pct = total > 0 ? Math.round((visited / total) * 100) : 0;
 
   // First-time setup checks
@@ -87,14 +99,22 @@ export default function TodayPage() {
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">ഇന്ന് · Today</p>
             <h1 className="mt-0.5 text-2xl font-bold">
-              {visited} / {total}{' '}
-              <span className="text-sm font-medium text-brand-200">കഴിഞ്ഞു</span>
+              {summary ? (
+                <>
+                  {visited} / {total}{' '}
+                  <span className="text-sm font-medium text-brand-200">കഴിഞ്ഞു</span>
+                </>
+              ) : (
+                <span className="text-lg text-brand-200">{loadError ? '—' : 'Loading...'}</span>
+              )}
             </h1>
           </div>
           <div className="text-right">
-            <p className="text-xs text-brand-200">ബാക്കി · Balance</p>
+            <p className="text-xs text-brand-200">
+              {summary && totalBal < 0 ? 'Advance' : 'ബാക്കി · Balance'}
+            </p>
             <p className="mt-0.5 text-xl font-bold text-gold-200">
-              {money(summary?.total_balance || 0)}
+              {summary ? money(Math.abs(totalBal)) : '—'}
             </p>
           </div>
         </div>
@@ -102,19 +122,21 @@ export default function TodayPage() {
         <div className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-brand-900/70">
           <div
             className="h-full rounded-full bg-gold-400 transition-all duration-300"
-            style={{ width: `${pct}%` }}
+            style={{ width: `${summary ? pct : 0}%` }}
           />
         </div>
 
         <div className="mt-2.5 flex items-center justify-between text-xs text-brand-100">
-          <span>{pct}% complete</span>
-          {overdue > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-100">
-              <AlertCircle className="h-3.5 w-3.5" /> {overdue} overdue
-            </span>
-          ) : (
-            <span className="text-gold-200">എല്ലാം സമയത്ത്</span>
-          )}
+          <span>{summary ? `${pct}% complete` : loadError ? 'Connection issue' : 'Syncing...'}</span>
+          {summary ? (
+            overdue > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-100">
+                <AlertCircle className="h-3.5 w-3.5" /> {overdue} overdue
+              </span>
+            ) : (
+              <span className="text-gold-200">എല്ലാം സമയത്ത്</span>
+            )
+          ) : null}
         </div>
       </div>
 
