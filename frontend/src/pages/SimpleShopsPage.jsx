@@ -95,13 +95,15 @@ export default function SimpleShopsPage() {
               <div className="flex items-center gap-2 text-right">
                 <div>
                   <p className={`text-base font-bold ${s.outstanding_balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                    {formatCurrency(s.outstanding_balance)}
+                    {formatCurrency(Math.abs(Number(s.outstanding_balance || 0)))}
                   </p>
-                  {s.is_due && (
+                  {Number(s.outstanding_balance || 0) < 0 ? (
+                    <span className="text-[11px] font-semibold text-emerald-700">Advance</span>
+                  ) : s.is_due ? (
                     <span className="text-[11px] font-semibold text-amber-700">
                       {s.days_overdue > 0 ? `${s.days_overdue}d late` : 'Due'}
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <ChevronRight className="h-5 w-5 text-slate-400" />
               </div>

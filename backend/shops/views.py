@@ -715,17 +715,23 @@ class ShopViewSet(viewsets.ModelViewSet):
         raw_date = str(bill.get('date') or timezone.localdate().isoformat())
         parts = raw_date[:10].split('-')
         display_date = f'{parts[2]}-{parts[1]}-{parts[0]}' if len(parts) == 3 else raw_date
-        is_receipt = bool(bill.get('is_payment_receipt')) or (
-            not bill.get('delivered_items')
-            and not bill.get('pending_items')
-            and float(bill.get('amount_received') or 0) > 0
-        )
+        delivered_items = bill.get('delivered_items') or []
+        pending_items = bill.get('pending_items') or []
+        delivered_total = float(bill.get('delivered_total') or 0)
+        amount_received = float(bill.get('amount_received') or 0)
+        old_bal = float(bill.get('old_balance') or 0)
+        new_bal = float(bill.get('new_balance') or 0)
 
-        if is_receipt:
-            elements.append(Paragraph('<b>PAYMENT RECEIPT</b>', ParagraphStyle(
-                'ReceiptHeading', parent=styles['Heading2'], textColor=colors.HexColor('#0f3d2e'),
-                fontSize=14, spaceAfter=6,
-            )))
+        is_receipt = bool(bill.get('is_payment_receipt')) or (
+            not delivered_items and not pending_items and amount_received > 0
+        )
+        is_order_only = (not delivered_items) and bool(pending_items) and amount_received <= 0
+
+        heading = 'PAYMENT RECEIPT' if is_receipt else ('ORDER SUMMARY' if is_order_only else 'SALES BILL')
+        elements.append(Paragraph(f'<b>{heading}</b>', ParagraphStyle(
+            'DocHeading', parent=styles['Heading2'], textColor=colors.HexColor('#0f3d2e'),
+            fontSize=14, spaceAfter=6,
+        )))
 
         elements.extend([
             Paragraph(f'<b>Shop:</b> {shop.name} ({shop.place})', styles['Normal']),
@@ -736,14 +742,15 @@ class ShopViewSet(viewsets.ModelViewSet):
         if is_receipt and bill.get('payment_number'):
             elements.append(Paragraph(f'<b>Receipt No:</b> {bill.get("payment_number")}', styles['Normal']))
         elif bill.get('order_number'):
-            elements.append(Paragraph(f'<b>Order:</b> {bill.get("order_number")} &nbsp;&nbsp; <b>Bill:</b> {bill.get("delivery_number") or "—"}', styles['Normal']))
-        if is_receipt and bill.get('payment_notes'):
+            bill_part = f' &nbsp;&nbsp; <b>Bill No:</b> {bill.get("delivery_number")}' if bill.get('delivery_number') else ''
+            elements.append(Paragraph(f'<b>Order No:</b> {bill.get("order_number")}{bill_part}', styles['Normal']))
+        if bill.get('payment_notes'):
             from html import escape
             elements.append(Paragraph(f'<b>Note:</b> {escape(str(bill.get("payment_notes")))}', styles['Normal']))
         elements.append(Spacer(1, 14))
 
         rows = [['Item', 'Unit', 'Qty', 'Rate (Rs)', 'Total (Rs)']]
-        for item in bill.get('delivered_items', []):
+        for item in delivered_items:
             rows.append([
                 item.get('name', ''),
                 item.get('unit_type', 'PIECE'),
@@ -766,21 +773,21 @@ class ShopViewSet(viewsets.ModelViewSet):
             elements.append(t)
             elements.append(Spacer(1, 14))
 
-        if is_receipt:
-            summary = [
-                ['Previous Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
-                [f"Amount Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
-                ['Remaining Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
-            ]
-            last_idx = 2
-        else:
-            summary = [
-                ['Old Balance', f"Rs {float(bill.get('old_balance', 0)):.2f}"],
-                ['Delivered Total', f"+ Rs {float(bill.get('delivered_total', 0)):.2f}"],
-                [f"Received ({bill.get('payment_method') or 'CASH'})", f"- Rs {float(bill.get('amount_received', 0)):.2f}"],
-                ['New Balance', f"Rs {float(bill.get('new_balance', 0)):.2f}"],
-            ]
-            last_idx = 3
+        def _fmt_bal(due_label, adv_label, value, include_cleared=False):
+            if value < 0:
+                return [adv_label, f"Rs {abs(value):.2f}"]
+            if value == 0 and include_cleared:
+                return [due_label, "Rs 0.00 (Cleared)"]
+            return [due_label, f"Rs {value:.2f}"]
+
+        summary = [_fmt_bal('Previous Balance', 'Previous Advance', old_bal)]
+        if delivered_total > 0:
+            summary.append(['Bill Total', f"Rs {delivered_total:.2f}"])
+        if amount_received > 0:
+            method_lbl = {'BANK_TRANSFER': 'Bank'}.get(bill.get('payment_method'), bill.get('payment_method') or 'CASH')
+            summary.append([f"Amount Received ({method_lbl})", f"Rs {amount_received:.2f}"])
+        summary.append(_fmt_bal('Balance Due', 'Advance Balance', new_bal, include_cleared=True))
+        last_idx = len(summary) - 1
 
         st = Table(summary, colWidths=[375, 140])
         st.setStyle(TableStyle([
@@ -794,12 +801,11 @@ class ShopViewSet(viewsets.ModelViewSet):
         ]))
         elements.append(st)
 
-        pending = bill.get('pending_items', [])
-        if pending:
+        if pending_items:
             elements.append(Spacer(1, 14))
-            elements.append(Paragraph('<b>Pending Items (not billed yet):</b>', styles['Normal']))
+            elements.append(Paragraph('<b>Pending Delivery (not billed yet):</b>', styles['Normal']))
             p_total = 0.0
-            for p in pending:
+            for p in pending_items:
                 unit_lbl = 'box' if p.get('unit_type') == 'BOX' else (p.get('base_unit') or 'pc')
                 lt = float(p.get('line_total') or 0)
                 p_total += lt
@@ -808,14 +814,13 @@ class ShopViewSet(viewsets.ModelViewSet):
             if p_total > 0:
                 elements.append(Paragraph(f"<b>Pending Total: Rs {p_total:.2f}</b>", sub_style))
 
-        if is_receipt and float(bill.get('new_balance', 0)) <= 0:
-            elements.append(Spacer(1, 14))
-            elements.append(Paragraph('<b>Credit Balance Cleared. Thank you!</b>', sub_style))
+        elements.append(Spacer(1, 18))
+        elements.append(Paragraph('Thank you for your business!', sub_style))
 
         doc.build(elements)
         buf.seek(0)
         resp = HttpResponse(buf.getvalue(), content_type='application/pdf')
-        prefix = 'receipt' if is_receipt else 'bill'
+        prefix = 'receipt' if is_receipt else ('order' if is_order_only else 'bill')
         resp['Content-Disposition'] = f'attachment; filename="{prefix}_{shop.id}_{timezone.localdate().isoformat()}.pdf"'
         return resp
 

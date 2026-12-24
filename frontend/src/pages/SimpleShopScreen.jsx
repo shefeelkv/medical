@@ -50,36 +50,58 @@ function isPaymentReceipt(bill) {
   );
 }
 
+function isOrderOnlyBill(bill) {
+  return Boolean(bill && !bill.delivered_items?.length && bill.pending_items?.length && Number(bill.amount_received) <= 0);
+}
+
+function formatMethod(method) {
+  if (method === 'BANK_TRANSFER') return 'Bank';
+  if (method === 'UPI') return 'UPI';
+  return 'Cash';
+}
+
+function formatBalanceText(value, dueLabel = 'Balance Due', advLabel = 'Advance Balance') {
+  const n = Number(value || 0);
+  if (n < 0) return { label: advLabel, value: money(Math.abs(n)), isAdvance: true, isCleared: false };
+  if (n === 0) return { label: dueLabel, value: money(0), isAdvance: false, isCleared: true };
+  return { label: dueLabel, value: money(n), isAdvance: false, isCleared: false };
+}
+
 function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
   const b = (text) => (plain ? text : `*${text}*`);
   const receipt = isPaymentReceipt(bill);
+  const orderOnly = isOrderOnlyBill(bill);
+  const docTitle = receipt ? 'PAYMENT RECEIPT' : orderOnly ? 'ORDER SUMMARY' : 'SALES BILL';
+  const prevBal = formatBalanceText(bill.old_balance, 'Previous Balance', 'Previous Advance');
+  const nextBal = formatBalanceText(bill.new_balance, 'Balance Due', 'Advance Balance');
+
   const lines = [
     b('MY SYNERGY'),
-    `Changaramkulam, Malappuram Dt. 679575`,
-    includeGstin ? `GSTIN: 32FKQPP8317A1Z3` : null,
-    `Contact: +91 96567 13500`,
-    receipt ? b('PAYMENT RECEIPT') : null,
+    'Changaramkulam, Malappuram Dt. 679575',
+    includeGstin ? 'GSTIN: 32FKQPP8317A1Z3' : null,
+    'Ph: +91 96567 13500',
+    '',
+    b(docTitle),
     `Shop: ${bill.shop_name}`,
     `Date: ${formatBillDate(bill.date)}`,
-    receipt && bill.payment_number ? `Receipt: ${bill.payment_number}` : null,
-    !receipt && bill.order_number ? `Order: ${bill.order_number}` : null,
-    `----------------`,
-    `പഴയ ബാക്കി: ${money(bill.old_balance)}`,
-  ].filter(Boolean);
+    receipt && bill.payment_number ? `Receipt No: ${bill.payment_number}` : null,
+    !receipt && bill.order_number ? `Order No: ${bill.order_number}` : null,
+    !receipt && bill.delivery_number ? `Bill No: ${bill.delivery_number}` : null,
+    '------------------------',
+  ].filter((x) => x !== null);
 
   if (bill.delivered_items?.length) {
-    lines.push('');
-    lines.push(b('Delivered:'));
+    lines.push(b('Delivered Items:'));
     for (const i of bill.delivered_items) {
       const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
-      lines.push(`• ${i.name} (${i.qty} ${unitLabel}) — ${money(i.line_total)}`);
+      lines.push(`• ${i.name} — ${i.qty} ${unitLabel} = ${money(i.line_total)}`);
     }
     lines.push(`Bill Total: ${money(bill.delivered_total)}`);
+    lines.push('');
   }
 
   if (bill.pending_items?.length) {
-    lines.push('');
-    lines.push(b('Pending:'));
+    lines.push(b('Pending Delivery:'));
     let pendingTotal = 0;
     for (const i of bill.pending_items) {
       const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
@@ -87,26 +109,27 @@ function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
       pendingTotal += lt;
       lines.push(
         lt > 0
-          ? `• ${i.name} (${i.qty} ${unitLabel}) — ${money(lt)}`
-          : `• ${i.name} (${i.qty} ${unitLabel})`
+          ? `• ${i.name} — ${i.qty} ${unitLabel} = ${money(lt)}`
+          : `• ${i.name} — ${i.qty} ${unitLabel}`
       );
     }
     if (pendingTotal > 0) {
       lines.push(`Pending Total: ${money(pendingTotal)}`);
     }
+    lines.push('');
   }
 
-  lines.push('');
+  lines.push(`${prevBal.label}: ${prevBal.value}`);
   if (Number(bill.amount_received) > 0) {
-    lines.push(`കിട്ടിയത് (${bill.payment_method || 'CASH'}): ${money(bill.amount_received)}`);
+    lines.push(`Received (${formatMethod(bill.payment_method)}): ${money(bill.amount_received)}`);
   }
-  if (receipt && bill.payment_notes) {
+  if (bill.payment_notes) {
     lines.push(`Note: ${bill.payment_notes}`);
   }
-  lines.push(b(`പുതിയ ബാക്കി: ${money(bill.new_balance)}`));
-  if (receipt && Number(bill.new_balance) <= 0) {
-    lines.push('Credit Balance Cleared.');
-  }
+  lines.push('------------------------');
+  lines.push(b(`${nextBal.label}: ${nextBal.value}${nextBal.isCleared ? ' (Cleared)' : ''}`));
+  lines.push('');
+  lines.push('Thank you for your business!');
   return lines.join('\n');
 }
 
@@ -760,7 +783,11 @@ export default function SimpleShopScreen() {
         )}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg font-bold text-brand-900">{shop.name}</h1>
-          <p className="text-xs text-slate-500">പഴയ ബാക്കി: {money(oldBalance)}</p>
+          <p className={`text-xs font-medium ${oldBalance < 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
+            {oldBalance < 0
+              ? `Advance: ${money(Math.abs(oldBalance))}`
+              : `പഴയ ബാക്കി: ${money(oldBalance)}`}
+          </p>
         </div>
         {shop.phone && (
           <a
@@ -1063,16 +1090,20 @@ export default function SimpleShopScreen() {
 
           <div className="card space-y-2 p-4 text-sm">
             <div className="flex justify-between text-slate-600">
-              <span>പഴയ ബാക്കി</span>
-              <span className="font-semibold text-slate-900">{money(oldBalance)}</span>
+              <span>{oldBalance < 0 ? 'Previous Advance' : 'പഴയ ബാക്കി'}</span>
+              <span className={`font-semibold ${oldBalance < 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
+                {money(Math.abs(oldBalance))}
+              </span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Bill തുക</span>
               <span className="font-semibold text-brand-800">+ {money(deliveredTotal)}</span>
             </div>
-            <div className="flex justify-between border-t border-gold-200 pt-2 text-base font-bold text-brand-900">
-              <span>ആകെ ബാക്കി</span>
-              <span>{money(totalDue)}</span>
+            <div className="flex justify-between border-t border-gold-200 pt-2 text-base font-bold">
+              <span className="text-brand-900">{totalDue < 0 ? 'Advance Balance' : 'ആകെ ബാക്കി'}</span>
+              <span className={totalDue < 0 ? 'text-emerald-700' : 'text-brand-900'}>
+                {money(Math.abs(totalDue))}
+              </span>
             </div>
           </div>
 
@@ -1116,9 +1147,10 @@ export default function SimpleShopScreen() {
             </div>
 
             <div className="flex justify-between border-t border-slate-100 pt-3 text-lg font-bold">
-              <span className="text-brand-900">ബാക്കി തുക</span>
+              <span className="text-brand-900">{remainingBalance < 0 ? 'Advance Balance' : 'ബാക്കി തുക'}</span>
               <span className={remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}>
-                {money(remainingBalance)}
+                {money(Math.abs(remainingBalance))}
+                {remainingBalance === 0 ? ' (Cleared)' : ''}
               </span>
             </div>
           </div>
@@ -1146,67 +1178,236 @@ export default function SimpleShopScreen() {
         </div>
       )}
 
-      {step === 3 && savedBill && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-50 p-4 text-emerald-800 ring-1 ring-emerald-200">
-            <CheckCircle2 className="h-7 w-7 shrink-0" />
-            <div>
-              <p className="text-base font-bold">{savedBill.title || 'Order save ആയി'}</p>
-              <p className="text-xs">പുതിയ ബാക്കി: <strong>{money(savedBill.new_balance)}</strong></p>
+      {step === 3 && savedBill && (() => {
+        const receipt = isPaymentReceipt(savedBill);
+        const orderOnly = isOrderOnlyBill(savedBill);
+        const docBadge = receipt ? 'PAYMENT RECEIPT' : orderOnly ? 'ORDER SUMMARY' : 'SALES BILL';
+        const prevBal = formatBalanceText(savedBill.old_balance, 'Previous Balance', 'Previous Advance');
+        const nextBal = formatBalanceText(savedBill.new_balance, 'Balance Due', 'Advance Balance');
+        const deliveredItems = savedBill.delivered_items || [];
+        const pendingItems = savedBill.pending_items || [];
+        const pendingTotal = pendingItems.reduce((sum, i) => sum + Number(i.line_total || 0), 0);
+        const refNo = receipt
+          ? savedBill.payment_number
+          : (savedBill.delivery_number || savedBill.order_number);
+
+        return (
+          <div className="space-y-4">
+            {/* Compact Status Banner */}
+            <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-50 p-3.5 text-emerald-900 ring-1 ring-emerald-200">
+              <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold">{savedBill.title || (receipt ? 'Payment saved' : orderOnly ? 'Order saved' : 'Bill saved')}</p>
+                <p className="text-xs text-emerald-800">
+                  {nextBal.label}: <strong>{nextBal.value}</strong>
+                  {nextBal.isCleared ? ' · Cleared' : ''}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <pre className="card whitespace-pre-wrap p-4 font-sans text-sm leading-relaxed text-slate-800">
-            {buildShareText(savedBill, { includeGstin: showGstin, plain: true })}
-          </pre>
+            {/* Branded Professional Bill / Receipt Card */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
+              {/* Header Strip */}
+              <div className="border-b-2 border-gold-400 bg-brand-800 px-4 py-4 text-white">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-1 shadow-sm">
+                      <img src="/notif-icon.png" alt="MY SYNERGY" className="h-full w-full object-contain" />
+                    </div>
+                    <div>
+                      <p className="text-base font-bold leading-tight tracking-wide">MY SYNERGY</p>
+                      <p className="text-[11px] text-brand-100">Changaramkulam, Malappuram 679575</p>
+                      <p className="text-[11px] text-brand-100">+91 96567 13500</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wider ${
+                      receipt
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : orderOnly
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-gold-300 text-brand-950'
+                    }`}
+                  >
+                    {docBadge}
+                  </span>
+                </div>
+                {showGstin && (
+                  <p className="mt-2 border-t border-white/15 pt-1.5 text-[11px] font-medium text-gold-200">
+                    GSTIN: 32FKQPP8317A1Z3
+                  </p>
+                )}
+              </div>
 
-          <label className="card flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm">
-            <div>
-              <p className="font-bold text-slate-800">Include GSTIN on bill</p>
-              <p className="text-[11px] text-slate-500">Optional · 32FKQPP8317A1Z3</p>
+              {/* Metadata Grid */}
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3 text-xs">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Shop</p>
+                  <p className="truncate font-bold text-slate-900">{savedBill.shop_name}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Date</p>
+                  <p className="font-bold text-slate-900">{formatBillDate(savedBill.date)}</p>
+                </div>
+                {refNo && (
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      {receipt ? 'Receipt No' : savedBill.delivery_number ? 'Bill No' : 'Order No'}
+                    </p>
+                    <p className="font-semibold text-slate-800">{refNo}</p>
+                  </div>
+                )}
+                {Number(savedBill.amount_received) > 0 && (
+                  <div className={refNo ? 'text-right' : ''}>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Mode</p>
+                    <p className="font-semibold text-slate-800">{formatMethod(savedBill.payment_method)}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Delivered Items Table */}
+              {deliveredItems.length > 0 && (
+                <div className="px-4 py-3">
+                  <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-brand-800">Delivered Items</p>
+                  <div className="divide-y divide-slate-100">
+                    {deliveredItems.map((i, idx) => {
+                      const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
+                      return (
+                        <div key={idx} className="flex items-center justify-between gap-2 py-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">{i.name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {i.qty} {unitLabel}{Number(i.unit_price) > 0 ? ` × ${money(i.unit_price)}` : ''}
+                            </p>
+                          </div>
+                          <p className="shrink-0 font-bold text-slate-900">{money(i.line_total)}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Pending Items Box */}
+              {pendingItems.length > 0 && (
+                <div className="mx-4 my-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                    Pending Delivery (Not billed yet)
+                  </p>
+                  <div className="space-y-1 text-xs text-slate-800">
+                    {pendingItems.map((i, idx) => {
+                      const unitLabel = i.unit_type === 'BOX' ? 'box' : i.base_unit || 'pc';
+                      const lt = Number(i.line_total || 0);
+                      return (
+                        <div key={idx} className="flex items-center justify-between gap-2">
+                          <span className="truncate">{i.name} ({i.qty} {unitLabel})</span>
+                          {lt > 0 && <span className="shrink-0 font-semibold">{money(lt)}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {pendingTotal > 0 && (
+                    <div className="mt-2 flex justify-between border-t border-amber-200/80 pt-1.5 text-xs font-bold text-amber-900">
+                      <span>Pending Total</span>
+                      <span>{money(pendingTotal)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Account Summary (zero minus signs!) */}
+              <div className="space-y-2 border-t border-slate-100 px-4 py-3.5 text-sm">
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>{prevBal.label}</span>
+                  <span className={`font-semibold ${prevBal.isAdvance ? 'text-emerald-700' : 'text-slate-900'}`}>
+                    {prevBal.value}
+                  </span>
+                </div>
+
+                {Number(savedBill.delivered_total) > 0 && (
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Bill Total</span>
+                    <span className="font-semibold text-brand-800">{money(savedBill.delivered_total)}</span>
+                  </div>
+                )}
+
+                {Number(savedBill.amount_received) > 0 && (
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Amount Received ({formatMethod(savedBill.payment_method)})</span>
+                    <span className="font-semibold text-emerald-700">{money(savedBill.amount_received)}</span>
+                  </div>
+                )}
+
+                {savedBill.payment_notes && (
+                  <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
+                    <span className="font-semibold text-slate-700">Note:</span> {savedBill.payment_notes}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between border-t-2 border-gold-300 pt-2.5 text-base font-bold">
+                  <span className="text-brand-900">{nextBal.label}</span>
+                  <span className={nextBal.isAdvance || nextBal.isCleared ? 'text-emerald-700' : 'text-rose-600'}>
+                    {nextBal.value}
+                    {nextBal.isCleared && <span className="ml-1.5 text-xs font-semibold">(Cleared)</span>}
+                  </span>
+                </div>
+              </div>
+
+              {/* Clean Footer */}
+              <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-center text-[11px] font-medium text-slate-500">
+                Thank you for your business!
+              </div>
             </div>
-            <input
-              type="checkbox"
-              className="h-5 w-5 accent-brand-800"
-              checked={showGstin}
-              onChange={(e) => setShowGstin(e.target.checked)}
-            />
-          </label>
 
-          {/* ONE main button: Share bill / receipt */}
-          <button
-            type="button"
-            onClick={() => shareWhatsApp(savedBill)}
-            className="btn-gold w-full py-4 text-lg font-bold"
-          >
-            <MessageCircle className="h-5 w-5" /> {isPaymentReceipt(savedBill) ? 'Share receipt' : 'Share bill'}
-          </button>
+            <label className="card flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm">
+              <div>
+                <p className="font-bold text-slate-800">Include GSTIN on bill</p>
+                <p className="text-[11px] text-slate-500">Optional · 32FKQPP8317A1Z3</p>
+              </div>
+              <input
+                type="checkbox"
+                className="h-5 w-5 accent-brand-800"
+                checked={showGstin}
+                onChange={(e) => setShowGstin(e.target.checked)}
+              />
+            </label>
 
-          <button
-            type="button"
-            disabled={pdfLoading}
-            onClick={() => downloadPdf(savedBill)}
-            className="btn-secondary w-full py-3 text-sm font-bold"
-          >
-            <Download className="h-4 w-4" /> {pdfLoading ? 'Generating PDF...' : isPaymentReceipt(savedBill) ? 'PDF Receipt' : 'PDF Bill'}
-          </button>
-
-          {/* Next shop button */}
-          {nextShop ? (
+            {/* Primary share action */}
             <button
               type="button"
-              onClick={() => navigate(`/shops/${nextShop.id}`)}
-              className="btn-primary w-full py-3.5 text-base font-bold"
+              onClick={() => shareWhatsApp(savedBill)}
+              className="btn-gold w-full py-4 text-lg font-bold"
             >
-              Next shop: {nextShop.name} <ArrowRight className="h-4 w-4" />
+              <MessageCircle className="h-5 w-5" /> {receipt ? 'Share receipt' : orderOnly ? 'Share order' : 'Share bill'}
             </button>
-          ) : (
-            <Link to="/" className="btn-primary w-full py-3.5 text-base font-bold">
-              Today-ലേക്ക് മടങ്ങുക
-            </Link>
-          )}
-        </div>
-      )}
+
+            <button
+              type="button"
+              disabled={pdfLoading}
+              onClick={() => downloadPdf(savedBill)}
+              className="btn-secondary w-full py-3 text-sm font-bold"
+            >
+              <Download className="h-4 w-4" />{' '}
+              {pdfLoading ? 'Generating PDF...' : receipt ? 'PDF Receipt' : orderOnly ? 'PDF Order' : 'PDF Bill'}
+            </button>
+
+            {/* Next shop button */}
+            {nextShop ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/shops/${nextShop.id}`)}
+                className="btn-primary w-full py-3.5 text-base font-bold"
+              >
+                Next shop: {nextShop.name} <ArrowRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <Link to="/" className="btn-primary w-full py-3.5 text-base font-bold">
+                Today-ലേക്ക് മടങ്ങുക
+              </Link>
+            )}
+          </div>
+        );
+      })()}
 
       {/* More Menu Modal (rare actions: Return, Reminder, Price Edit) */}
       <Modal open={showMoreMenu} onClose={() => setShowMoreMenu(false)} title="More">
@@ -1453,19 +1654,26 @@ export default function SimpleShopScreen() {
             value={payForm.amount}
             onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
           />
-          {Number(payForm.amount) > 0 && (
-            <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
-              <span className="font-semibold text-slate-600">പുതിയ ബാക്കി</span>
-              <span
-                className={`font-bold ${
-                  oldBalance - Number(payForm.amount) > 0 ? 'text-rose-600' : 'text-emerald-700'
-                }`}
-              >
-                {money(oldBalance - Number(payForm.amount))}
-                {oldBalance > 0 && oldBalance - Number(payForm.amount) <= 0 ? ' (Cleared)' : ''}
-              </span>
-            </div>
-          )}
+          {Number(payForm.amount) > 0 && (() => {
+            const nextBal = formatBalanceText(
+              oldBalance - Number(payForm.amount),
+              'പുതിയ ബാക്കി',
+              'Advance Balance'
+            );
+            return (
+              <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
+                <span className="font-semibold text-slate-600">{nextBal.label}</span>
+                <span
+                  className={`font-bold ${
+                    nextBal.isAdvance || nextBal.isCleared ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {nextBal.value}
+                  {nextBal.isCleared ? ' (Cleared)' : ''}
+                </span>
+              </div>
+            );
+          })()}
           <input
             type="text"
             placeholder="Note (optional, e.g. Credit cleared)"
@@ -1672,20 +1880,26 @@ export default function SimpleShopScreen() {
                 })}
             </div>
 
-            <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>പഴയ ബാക്കി</span>
-                <span className="font-semibold text-slate-900">{money(oldBalance)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>ഈ Delivery തുക</span>
-                <span className="font-semibold text-brand-800">+ {money(deliverModalTotal)}</span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-1 text-sm font-bold text-brand-900">
-                <span>ആകെ ബാക്കി</span>
-                <span>{money(oldBalance + deliverModalTotal)}</span>
-              </div>
-            </div>
+            {(() => {
+              const prev = formatBalanceText(oldBalance, 'പഴയ ബാക്കി', 'Previous Advance');
+              const total = formatBalanceText(oldBalance + deliverModalTotal, 'ആകെ ബാക്കി', 'Advance Balance');
+              return (
+                <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>{prev.label}</span>
+                    <span className={`font-semibold ${prev.isAdvance ? 'text-emerald-700' : 'text-slate-900'}`}>{prev.value}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>ഈ Delivery തുക</span>
+                    <span className="font-semibold text-brand-800">+ {money(deliverModalTotal)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-1 text-sm font-bold">
+                    <span className="text-brand-900">{total.label}</span>
+                    <span className={total.isAdvance || total.isCleared ? 'text-emerald-700' : 'text-brand-900'}>{total.value}</span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-2">
               <div className="grid grid-cols-3 gap-2">

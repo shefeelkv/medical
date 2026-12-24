@@ -171,9 +171,11 @@ export default function TodayPage() {
                   <p className="text-sm text-slate-500">{nextShop.place}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[11px] text-slate-400">ബാക്കി</p>
-                  <p className={`text-lg font-bold ${nextShop.outstanding_balance > 0 ? 'text-rose-600' : 'text-brand-700'}`}>
-                    {money(nextShop.outstanding_balance)}
+                  <p className="text-[11px] text-slate-400">
+                    {Number(nextShop.outstanding_balance || 0) < 0 ? 'Advance' : 'ബാക്കി'}
+                  </p>
+                  <p className={`text-lg font-bold ${nextShop.outstanding_balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {money(Math.abs(Number(nextShop.outstanding_balance || 0)))}
                   </p>
                 </div>
               </div>
@@ -230,9 +232,14 @@ export default function TodayPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-1 text-right">
-                        <p className={`text-sm font-bold ${s.outstanding_balance > 0 ? 'text-rose-600' : 'text-brand-700'}`}>
-                          {money(s.outstanding_balance)}
-                        </p>
+                        <div>
+                          <p className={`text-sm font-bold ${s.outstanding_balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                            {money(Math.abs(Number(s.outstanding_balance || 0)))}
+                          </p>
+                          {Number(s.outstanding_balance || 0) < 0 && (
+                            <p className="text-[10px] font-semibold text-emerald-700">Advance</p>
+                          )}
+                        </div>
                         <ChevronRight className="h-4 w-4 text-slate-400" />
                       </div>
                     </Link>
