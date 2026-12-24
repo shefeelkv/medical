@@ -57,6 +57,8 @@ export default function Layout() {
         await saveCache('products', prodList);
         await saveCache('shop_prices', priceAll);
         await saveCache('routes', rRes.data.results || rRes.data);
+        writeCache('sync_shops', sRes.data);
+        writeCache('shops_list', sRes.data);
         writeCache('sync_products', prodList);
         writeCache('sync_shop_prices', priceAll);
 

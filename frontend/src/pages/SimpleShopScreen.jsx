@@ -110,6 +110,23 @@ function buildShareText(bill, { includeGstin = false, plain = false } = {}) {
   return lines.join('\n');
 }
 
+function findCachedShop(id) {
+  const detail = readCache(`shop_detail:${id}`);
+  if (detail) return detail;
+  const pools = [
+    readCache('shops_list'),
+    readCache('sync_shops'),
+    readCache('today_summary')?.shops,
+  ];
+  for (const list of pools) {
+    if (Array.isArray(list)) {
+      const hit = list.find((s) => String(s.id) === String(id));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 export default function SimpleShopScreen() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -118,10 +135,16 @@ export default function SimpleShopScreen() {
   const { notify } = useToast();
 
   const [step, setStep] = useState(1); // 1 Order | 2 Delivery & Payment | 3 Bill
-  const [shop, setShop] = useState(null);
-  const [nextShop, setNextShop] = useState(null);
-  const [products, setProducts] = useState([]);
-  const [shopPriceMap, setShopPriceMap] = useState({});
+  const [shop, setShop] = useState(() => findCachedShop(id));
+  const [nextShop, setNextShop] = useState(() => {
+    const cachedToday = readCache('today_summary');
+    return cachedToday?.shops?.find((s) => !s.visited_today && String(s.id) !== String(id)) || null;
+  });
+  const [products, setProducts] = useState(() => readCache('sync_products') || []);
+  const [shopPriceMap, setShopPriceMap] = useState(() => {
+    const all = readCache('sync_shop_prices');
+    return all ? (all[String(id)] || all[Number(id)] || {}) : {};
+  });
   const [search, setSearch] = useState('');
 
   const [cart, setCart] = useState({});
@@ -160,7 +183,7 @@ export default function SimpleShopScreen() {
 
   const load = async () => {
     // 1. Synchronous 0ms hydration from memory/localStorage SWR cache (no waiting, no layout jump!)
-    const cachedShop = readCache(`shop_detail:${id}`);
+    const cachedShop = findCachedShop(id);
     const cachedProds = readCache('sync_products');
     const cachedPriceAll = readCache('sync_shop_prices');
     const cachedPending = readCache(`pending_orders:${id}`);
@@ -1232,6 +1255,7 @@ export default function SimpleShopScreen() {
                   const { data } = await api.delete(`/shops/${shop.id}/`);
                   notify(data?.detail || `${shop.name} deleted.`);
                   clearCache('shops_list');
+                  clearCache('sync_shops');
                   clearCache('today_summary');
                   navigate('/shops');
                 } catch (err) {

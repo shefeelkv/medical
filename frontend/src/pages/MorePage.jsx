@@ -170,6 +170,7 @@ export default function MorePage() {
       setShowShopModal(false);
       setEditingShop(null);
       clearCache('shops_list');
+      clearCache('sync_shops');
       clearCache('today_summary');
       load();
     } catch (err) {
