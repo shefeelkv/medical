@@ -46,7 +46,7 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
                 vapid_private_key=settings.VAPID_PRIVATE_KEY,
                 vapid_claims=vapid_claims,
                 ttl=86400,
-                timeout=3,
+                timeout=1.5,
             )
             return 1
         except WebPushException as exc:
@@ -63,7 +63,7 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
 
     if len(subs) == 1:
         return _send_one(subs[0])
-    with ThreadPoolExecutor(max_workers=min(4, len(subs))) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, len(subs))) as pool:
         return sum(pool.map(_send_one, subs))
 
 
@@ -112,15 +112,22 @@ def send_push_to_user(user, title: str, body: str, url: str = '/', tag: str = 'm
 
 def notify_low_stock_products(products) -> None:
     try:
-        low_names = []
-        seen = set()
-        for product in products:
-            if not product or product.id in seen:
-                continue
-            seen.add(product.id)
-            avail = product.stock_batches.aggregate(total=Sum('quantity_available'))['total'] or 0
-            if avail <= product.min_stock_level:
-                low_names.append(f'{product.name} ({avail} {product.base_unit})')
+        from django.db.models.functions import Coalesce
+        from products.models import Product
+
+        prod_ids = list({p.id for p in products if p})
+        if not prod_ids:
+            return
+        rows = (
+            Product.objects.filter(id__in=prod_ids)
+            .annotate(avail=Coalesce(Sum('stock_batches__quantity_available'), 0))
+            .values('name', 'base_unit', 'min_stock_level', 'avail')
+        )
+        low_names = [
+            f"{r['name']} ({r['avail']} {r['base_unit']})"
+            for r in rows
+            if (r['avail'] or 0) <= (r['min_stock_level'] or 0)
+        ]
         if low_names:
             body = ', '.join(low_names[:3])
             if len(low_names) > 3:
