@@ -31,7 +31,7 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <img src="/logo.png" alt="MY SYNERGY" className="mx-auto mb-3 h-16 w-auto object-contain" />
+          <img src="/logo.png" alt="MY SYNERGY" className="mx-auto mb-3 h-12 w-auto max-w-[260px] object-contain" />
           <p className="mt-1 text-sm text-slate-500">Ayurvedic Products Distribution Management</p>
         </div>
 

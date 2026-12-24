@@ -120,7 +120,7 @@ export default function Layout() {
       {/* Desktop Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4">
-          <img src="/logo.png" alt="MY SYNERGY" className="h-10 w-auto object-contain" />
+          <img src="/logo.png" alt="MY SYNERGY" className="h-7 w-auto max-w-[150px] object-contain" />
           <NotificationBell compact />
         </div>
 
@@ -171,7 +171,7 @@ export default function Layout() {
       <div className="lg:pl-56">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur lg:hidden">
           <div className="flex items-center">
-            <img src="/logo.png" alt="MY SYNERGY" className="h-11 w-auto object-contain" />
+            <img src="/logo.png" alt="MY SYNERGY" className="h-8 w-auto max-w-[190px] object-contain" />
           </div>
 
           <div className="flex items-center gap-2">

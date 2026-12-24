@@ -224,9 +224,11 @@ export default function RoutesPage() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="mr-1 text-right">
-                        <p className="text-[10px] uppercase text-slate-400">Balance</p>
+                        <p className="text-[10px] uppercase text-slate-400">
+                          {Number(rs.outstanding_balance || 0) < 0 ? 'Advance' : 'Balance'}
+                        </p>
                         <p className={`text-xs font-bold ${rs.outstanding_balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                          {formatCurrency(rs.outstanding_balance)}
+                          {formatCurrency(Math.abs(Number(rs.outstanding_balance || 0)))}
                         </p>
                       </div>
 
