@@ -1374,13 +1374,48 @@ export default function SimpleShopScreen() {
                         View / Share Bill
                       </button>
                     )}
-                    {h.type === 'ORDER' && h.status !== 'CANCELLED' && (
+                    {h.type === 'ORDER' && h.status === 'DELIVERED' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstItem = (h.items || [])[0];
+                            const matched = firstItem
+                              ? products.find((p) => p.name === firstItem.name)
+                              : null;
+                            setRetForm({
+                              product: matched ? String(matched.id) : '',
+                              qty: '1',
+                              unit_price: firstItem?.unit_price
+                                ? String(firstItem.unit_price)
+                                : matched
+                                  ? String(getDefaultShopPrice(matched))
+                                  : '',
+                              condition: 'GOOD',
+                            });
+                            setShowHistoryModal(false);
+                            setShowReturnModal(true);
+                          }}
+                          className="rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800"
+                        >
+                          Return
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelOrder(h.id, h.title)}
+                          className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                        >
+                          Cancel / Reverse
+                        </button>
+                      </>
+                    )}
+                    {h.type === 'ORDER' && h.status !== 'DELIVERED' && h.status !== 'CANCELLED' && (
                       <button
                         type="button"
                         onClick={() => handleCancelOrder(h.id, h.title)}
                         className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
                       >
-                        Cancel / Reverse
+                        Cancel Order
                       </button>
                     )}
                   </div>

@@ -49,14 +49,6 @@ export default function SimpleStockPage() {
   const [wsForm, setWsForm] = useState(() => makeWsForm());
   const [cgForm, setCgForm] = useState(() => makeCgForm());
 
-  const loadBatches = async (filter = ownershipFilter) => {
-    const bParams = filter ? `&ownership_type=${filter}` : '';
-    const bRes = await api.get(`/inventory/batches/?page_size=200&in_stock=1${bParams}`);
-    const list = bRes.data.results || bRes.data;
-    setBatches(list);
-    if (!filter) writeCache('stock_batches', list);
-  };
-
   const loadDateSummary = async (start = sumStart, end = sumEnd) => {
     const dsRes = await api.get(`/inventory/batches/date_summary/?start_date=${start}&end_date=${end}`);
     setDateSummary(dsRes.data);
@@ -66,10 +58,9 @@ export default function SimpleStockPage() {
   const load = async () => {
     if (!summary) setLoading(true);
     try {
-      const bParams = ownershipFilter ? `&ownership_type=${ownershipFilter}` : '';
       const [sumRes, bRes, wRes, cRes, sRes, dsRes] = await Promise.all([
         api.get('/inventory/batches/summary/'),
-        api.get(`/inventory/batches/?page_size=200&in_stock=1${bParams}`),
+        api.get('/inventory/batches/?page_size=500&in_stock=1'),
         api.get('/purchases/wholesale/?page_size=50'),
         api.get('/purchases/consignments/?page_size=50'),
         api.get('/purchases/suppliers/?page_size=100'),
@@ -86,7 +77,7 @@ export default function SimpleStockPage() {
       setSuppliers(sList);
       setDateSummary(dsRes.data);
       writeCache('stock_summary', sumRes.data);
-      if (!ownershipFilter) writeCache('stock_batches', bList);
+      writeCache('stock_batches', bList);
       writeCache('stock_wholesale', wList);
       writeCache('stock_consignments', cList);
       writeCache('stock_suppliers', sList);
@@ -96,20 +87,11 @@ export default function SimpleStockPage() {
     }
   };
 
-  const filterMountedRef = useRef(false);
   const dateMountedRef = useRef(false);
 
   useEffect(() => {
     load();
   }, []);
-
-  useEffect(() => {
-    if (!filterMountedRef.current) {
-      filterMountedRef.current = true;
-      return;
-    }
-    loadBatches(ownershipFilter).catch(() => {});
-  }, [ownershipFilter]);
 
   useEffect(() => {
     if (!dateMountedRef.current) {
@@ -118,6 +100,10 @@ export default function SimpleStockPage() {
     }
     loadDateSummary(sumStart, sumEnd).catch(() => {});
   }, [sumStart, sumEnd]);
+
+  const visibleBatches = ownershipFilter
+    ? batches.filter((b) => b.ownership_type === ownershipFilter)
+    : batches;
 
   const products = (summary?.products || []).filter((p) => {
     if (!search.trim()) return true;
@@ -364,13 +350,17 @@ export default function SimpleStockPage() {
             ))}
           </div>
 
-          {!batches.length ? (
+          {!visibleBatches.length ? (
             <div className="card p-8 text-center text-sm text-slate-500">
-              No stock batches yet. Add stock via Wholesale or Consignment purchase.
+              {ownershipFilter === 'CONSIGNMENT'
+                ? 'No consignment stock batches yet.'
+                : ownershipFilter === 'OWNED'
+                  ? 'No owned stock batches yet.'
+                  : 'No stock batches yet. Add stock via Wholesale or Consignment purchase.'}
             </div>
           ) : (
             <div className="space-y-2.5">
-              {batches.map((b) => {
+              {visibleBatches.map((b) => {
                 const isExpired = b.days_to_expiry !== null && b.days_to_expiry < 0;
                 const nearExp = b.days_to_expiry !== null && b.days_to_expiry >= 0 && b.days_to_expiry <= 60;
                 return (
