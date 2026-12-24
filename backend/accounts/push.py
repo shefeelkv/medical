@@ -69,15 +69,24 @@ def _send_to_queryset(qs, title: str, body: str, url: str = '/', tag: str = 'my-
 
 def send_push_to_roles(role_codes, title: str, body: str, url: str = '/', tag: str = 'my-synergy') -> int:
     try:
-        from .models import PushSubscription
-        q = Q(user__roles__code__in=list(role_codes))
+        from .models import Notification, PushSubscription, User
+        user_q = Q(roles__code__in=list(role_codes))
         if 'ADMIN' in role_codes:
-            q |= Q(user__is_superuser=True)
-        qs = (
-            PushSubscription.objects.filter(is_active=True, user__is_active=True)
-            .filter(q)
-            .distinct()
-        )
+            user_q |= Q(is_superuser=True)
+        users = list(User.objects.filter(is_active=True).filter(user_q).distinct())
+        if not users:
+            return 0
+        Notification.objects.bulk_create([
+            Notification(
+                user=u,
+                title=title[:160],
+                body=body[:400],
+                url=(url or '/')[:255],
+                tag=(tag or '')[:80],
+            )
+            for u in users
+        ])
+        qs = PushSubscription.objects.filter(is_active=True, user__in=users)
         return _send_to_queryset(qs, title=title, body=body, url=url, tag=tag)
     except Exception as exc:
         logger.warning('send_push_to_roles failed: %s', exc)
@@ -86,7 +95,14 @@ def send_push_to_roles(role_codes, title: str, body: str, url: str = '/', tag: s
 
 def send_push_to_user(user, title: str, body: str, url: str = '/', tag: str = 'my-synergy-test') -> int:
     try:
-        from .models import PushSubscription
+        from .models import Notification, PushSubscription
+        Notification.objects.create(
+            user=user,
+            title=title[:160],
+            body=body[:400],
+            url=(url or '/')[:255],
+            tag=(tag or '')[:80],
+        )
         qs = PushSubscription.objects.filter(is_active=True, user=user)
         return _send_to_queryset(qs, title=title, body=body, url=url, tag=tag)
     except Exception as exc:

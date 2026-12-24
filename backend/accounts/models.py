@@ -68,3 +68,19 @@ class PushSubscription(models.Model):
 
     def __str__(self):
         return f'{self.user.username} ({self.endpoint[:40]})'
+
+
+class Notification(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    title = models.CharField(max_length=160)
+    body = models.CharField(max_length=400, blank=True)
+    url = models.CharField(max_length=255, default='/')
+    tag = models.CharField(max_length=80, blank=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.user.username}: {self.title}'

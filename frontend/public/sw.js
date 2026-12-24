@@ -47,7 +47,16 @@ self.addEventListener('push', (event) => {
     renotify: true,
     data: { url: payload.url || '/' },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'PUSH_RECEIVED', title, body: options.body });
+        }
+      }),
+    ])
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

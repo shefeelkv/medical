@@ -234,3 +234,56 @@ class PushTestView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response({'sent': sent, 'detail': 'Test notification sent!'})
+
+
+class NotificationListView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .models import Notification
+        qs = Notification.objects.filter(user=request.user)
+        unread_count = qs.filter(is_read=False).count()
+        items = [
+            {
+                'id': n.id,
+                'title': n.title,
+                'body': n.body,
+                'url': n.url,
+                'tag': n.tag,
+                'is_read': n.is_read,
+                'created_at': n.created_at.isoformat(),
+            }
+            for n in qs[:50]
+        ]
+        return Response({'unread_count': unread_count, 'results': items})
+
+
+class NotificationMarkReadView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .models import Notification
+        notif_id = request.data.get('id')
+        qs = Notification.objects.filter(user=request.user, is_read=False)
+        if notif_id:
+            qs = qs.filter(pk=notif_id)
+        updated = qs.update(is_read=True)
+        return Response({'updated': updated})
+
+
+class NotificationDeleteView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, pk):
+        from .models import Notification
+        deleted, _ = Notification.objects.filter(user=request.user, pk=pk).delete()
+        return Response({'deleted': bool(deleted)})
+
+
+class NotificationClearView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request):
+        from .models import Notification
+        deleted, _ = Notification.objects.filter(user=request.user).delete()
+        return Response({'cleared': deleted})
