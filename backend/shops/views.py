@@ -232,9 +232,14 @@ class ShopViewSet(viewsets.ModelViewSet):
     def history(self, request, pk=None):
         """Date-grouped shop history: orders, bills (deliveries), payments, and returns."""
         shop = self.get_object()
+        current_balance = float(_balance_of(shop))
         events = []
 
-        for o in shop.orders.prefetch_related('items__product').order_by('-order_date', '-id')[:40]:
+        for o in (
+            shop.orders.select_related('created_by')
+            .prefetch_related('items__product')
+            .order_by('-order_date', '-id')[:40]
+        ):
             events.append({
                 'type': 'ORDER',
                 'id': o.id,
@@ -250,7 +255,12 @@ class ShopViewSet(viewsets.ModelViewSet):
                 ],
             })
 
-        for d in Delivery.objects.filter(order__shop=shop).select_related('order').prefetch_related('items__order_item__product').order_by('-delivery_date', '-id')[:40]:
+        for d in (
+            Delivery.objects.filter(order__shop=shop)
+            .select_related('order')
+            .prefetch_related('items__order_item__product')
+            .order_by('-delivery_date', '-id')[:40]
+        ):
             events.append({
                 'type': 'BILL',
                 'id': d.id,
@@ -276,22 +286,24 @@ class ShopViewSet(viewsets.ModelViewSet):
                     'pending_items': [],
                     'amount_received': 0,
                     'payment_method': 'CASH',
-                    'new_balance': float(shop.get_outstanding_balance()),
+                    'new_balance': current_balance,
                 },
             })
 
-        for p in shop.payments.order_by('-payment_date', '-id')[:40]:
+        payments = list(shop.payments.prefetch_related('reversals').order_by('-payment_date', '-id')[:40])
+        for p in payments:
+            is_reversed = bool(list(p.reversals.all()))
             events.append({
                 'type': 'PAYMENT',
                 'id': p.id,
                 'date': p.payment_date.isoformat(),
                 'title': p.payment_number,
-                'subtitle': f'{p.payment_method}' + (' · Reversed' if p.reversals.exists() else (' · Reversal' if p.is_reversal else '')),
+                'subtitle': f'{p.payment_method}' + (' · Reversed' if is_reversed else (' · Reversal' if p.is_reversal else '')),
                 'amount': float(p.amount),
                 'is_reversal': p.is_reversal,
             })
 
-        for r in shop.sales_returns.prefetch_related('items__product').order_by('-return_date', '-id')[:40]:
+        for r in shop.sales_returns.order_by('-return_date', '-id')[:40]:
             events.append({
                 'type': 'RETURN',
                 'id': r.id,

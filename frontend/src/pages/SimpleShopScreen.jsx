@@ -129,7 +129,8 @@ export default function SimpleShopScreen() {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payForm, setPayForm] = useState({ amount: '', method: 'CASH' });
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [historyItems, setHistoryItems] = useState([]);
+  const [historyItems, setHistoryItems] = useState(() => readCache(`shop_history:${id}`) || []);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // Pending orders for this shop (order today -> deliver tomorrow or any later day)
   const [pendingOrders, setPendingOrders] = useState(() => readCache(`pending_orders:${id}`) || []);
@@ -218,6 +219,7 @@ export default function SimpleShopScreen() {
     setSavedBill(null);
     setDeliverOrder(null);
     setPendingOrders(readCache(`pending_orders:${id}`) || []);
+    setHistoryItems(readCache(`shop_history:${id}`) || []);
     load();
   }, [id]);
 
@@ -531,12 +533,24 @@ export default function SimpleShopScreen() {
   };
 
   const openHistory = async () => {
+    const cached = readCache(`shop_history:${id}`);
+    if (Array.isArray(cached)) {
+      setHistoryItems(cached);
+      setHistoryLoading(false);
+    } else {
+      setHistoryItems([]);
+      setHistoryLoading(true);
+    }
     setShowHistoryModal(true);
     try {
       const { data } = await api.get(`/shops/${id}/history/`);
-      setHistoryItems(data || []);
+      const list = data || [];
+      setHistoryItems(list);
+      writeCache(`shop_history:${id}`, list);
     } catch {
-      setHistoryItems([]);
+      if (!Array.isArray(cached)) setHistoryItems([]);
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
@@ -550,6 +564,9 @@ export default function SimpleShopScreen() {
         payment_date: todayISO(),
       });
       notify('Payment save ആയി');
+      clearCache(`shop_history:${id}`);
+      clearCache('shops_list');
+      clearCache('today_summary');
       setShowPayModal(false);
       setPayForm({ amount: '', method: 'CASH' });
       load();
@@ -1326,45 +1343,53 @@ export default function SimpleShopScreen() {
       {/* History Modal */}
       <Modal open={showHistoryModal} onClose={() => setShowHistoryModal(false)} title="History">
         <div className="space-y-2">
-          {historyItems.map((h) => (
-            <div key={`${h.type}-${h.id}`} className="rounded-xl border border-slate-200 p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    {h.type} · {h.title}
-                  </p>
-                  <p className="text-[11px] text-slate-500">{formatDate(h.date)} · {h.subtitle}</p>
+          {historyLoading && !historyItems.length ? (
+            <SkeletonRows rows={4} />
+          ) : (
+            <>
+              {historyItems.map((h) => (
+                <div key={`${h.type}-${h.id}`} className="rounded-xl border border-slate-200 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">
+                        {h.type} · {h.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500">{formatDate(h.date)} · {h.subtitle}</p>
+                    </div>
+                    <p className="text-sm font-bold text-brand-800">{money(h.amount)}</p>
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    {h.type === 'BILL' && h.bill && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowHistoryModal(false);
+                          setSavedBill(h.bill);
+                          setShowGstin(false);
+                          setStep(3);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800"
+                      >
+                        View / Share Bill
+                      </button>
+                    )}
+                    {h.type === 'ORDER' && h.status !== 'CANCELLED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleCancelOrder(h.id, h.title)}
+                        className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                      >
+                        Cancel / Reverse
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <p className="text-sm font-bold text-brand-800">{money(h.amount)}</p>
-              </div>
-              <div className="mt-2 flex gap-2">
-                {h.type === 'BILL' && h.bill && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowHistoryModal(false);
-                      setSavedBill(h.bill);
-                      setStep(3);
-                    }}
-                    className="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800"
-                  >
-                    View / Share Bill
-                  </button>
-                )}
-                {h.type === 'ORDER' && h.status !== 'CANCELLED' && (
-                  <button
-                    type="button"
-                    onClick={() => handleCancelOrder(h.id, h.title)}
-                    className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
-                  >
-                    Cancel / Reverse
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-          {!historyItems.length && (
-            <p className="py-6 text-center text-xs text-slate-400">No history yet.</p>
+              ))}
+              {!historyItems.length && (
+                <p className="py-6 text-center text-xs text-slate-400">No history yet.</p>
+              )}
+            </>
           )}
         </div>
       </Modal>
