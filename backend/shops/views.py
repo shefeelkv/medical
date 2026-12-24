@@ -15,10 +15,10 @@ from deliveries.views import generate_delivery_number
 from finance.models import LedgerEntry, Payment
 from finance.views import generate_number
 from inventory.services import InsufficientStockError, InventoryService
-from products.models import Product
+from products.models import Product, ShopProductPrice
 from routes.models import RouteShop
-from sales.models import Order
-from sales.serializers import add_item_to_order, generate_order_number
+from sales.models import Order, OrderItem
+from sales.serializers import generate_order_number
 from .models import Shop
 
 
@@ -485,15 +485,24 @@ class ShopViewSet(viewsets.ModelViewSet):
                     updated_by=request.user,
                 )
 
-            delivered_items_to_process = []
+            prod_ids = [row.get('product') for row in valid_items if row.get('product') is not None]
+            prod_map = Product.objects.in_bulk(prod_ids)
+            price_map = {
+                sp.product_id: sp
+                for sp in ShopProductPrice.objects.filter(shop=shop, product_id__in=prod_map.keys())
+            }
+
+            order_items_to_create = []
+            pending_delivery_meta = []
             for row in valid_items:
-                product = Product.objects.filter(pk=row.get('product')).first()
+                product = prod_map.get(int(row.get('product'))) if row.get('product') is not None else None
                 if not product:
                     transaction.set_rollback(True)
                     return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
                 unit_type = row.get('unit_type', 'PIECE')
                 qty = int(row.get('ordered_qty', 0))
                 conv = product.box_conversion_qty if unit_type == 'BOX' else 1
+                base_qty = qty * conv
 
                 # Support full/partial delivery via delivered_qty OR boolean deliver_now
                 if 'delivered_qty' in row and row['delivered_qty'] is not None:
@@ -503,25 +512,43 @@ class ShopViewSet(viewsets.ModelViewSet):
                 del_base_qty = del_qty * conv
                 pend_qty = qty - del_qty
 
+                special = price_map.get(product.id)
+                applicable_price = special.selling_price if special else product.default_selling_price
+
                 custom_price = row.get('unit_price')
-                item_payload = {
-                    'product': product,
-                    'unit_type': unit_type,
-                    'ordered_qty': qty,
-                }
                 if custom_price is not None and str(custom_price) != '':
-                    item_payload['unit_price'] = Decimal(str(custom_price))
-                    if row.get('save_shop_price', True):
-                        from products.models import ShopProductPrice
-                        ShopProductPrice.objects.update_or_create(
+                    custom_dec = Decimal(str(custom_price))
+                    if row.get('save_shop_price', True) and custom_dec != applicable_price:
+                        sp_obj, _ = ShopProductPrice.objects.update_or_create(
                             shop=shop,
                             product=product,
-                            defaults={'selling_price': Decimal(str(custom_price)), 'updated_by': request.user},
+                            defaults={'selling_price': custom_dec, 'updated_by': request.user},
                         )
+                        price_map[product.id] = sp_obj
+                        applicable_price = custom_dec
+                    unit_price = custom_dec
+                    is_overridden = custom_dec != applicable_price
+                else:
+                    unit_price = applicable_price
+                    is_overridden = False
 
-                oi = add_item_to_order(order, item_payload)
-                if del_base_qty > 0:
-                    delivered_items_to_process.append((oi, del_qty, del_base_qty, unit_type))
+                oi = OrderItem(
+                    order=order,
+                    product=product,
+                    unit_type=unit_type,
+                    conversion_qty_snapshot=conv,
+                    ordered_qty=qty,
+                    base_quantity_ordered=base_qty,
+                    unit_price=unit_price,
+                    default_price_snapshot=product.default_selling_price,
+                    is_price_overridden=is_overridden,
+                    cost_price_snapshot=product.purchase_price,
+                    line_total=unit_price * base_qty,
+                    hsn_code=product.hsn_code,
+                    gst_rate=product.gst_rate,
+                )
+                order_items_to_create.append(oi)
+                pending_delivery_meta.append((del_qty, del_base_qty, unit_type))
                 if pend_qty > 0:
                     pending_summary.append(
                         {
@@ -529,10 +556,17 @@ class ShopViewSet(viewsets.ModelViewSet):
                             'unit_type': unit_type,
                             'qty': pend_qty,
                             'base_qty': pend_qty * conv,
-                            'unit_price': float(oi.unit_price),
-                            'line_total': float(oi.unit_price * pend_qty * conv),
+                            'unit_price': float(unit_price),
+                            'line_total': float(unit_price * pend_qty * conv),
                         }
                     )
+
+            created_ois = OrderItem.objects.bulk_create(order_items_to_create)
+            delivered_items_to_process = [
+                (oi, del_qty, del_base_qty, unit_type)
+                for oi, (del_qty, del_base_qty, unit_type) in zip(created_ois, pending_delivery_meta)
+                if del_base_qty > 0
+            ]
 
             order.recalculate_totals()
             shop.last_order_date = today
