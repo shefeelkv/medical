@@ -97,8 +97,17 @@ export default function Layout() {
       syncOffline(true);
     };
     const onOffline = () => setOnline(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const lastSync = Number(localStorage.getItem('last_snapshot_sync_at') || 0);
+        if (Date.now() - lastSync > 30000) {
+          syncOffline(true);
+        }
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibility);
     const interval = setInterval(() => {
       getQueuedOrders().then((q) => setQueueCount(q.length)).catch(() => {});
     }, 15000);
@@ -106,6 +115,7 @@ export default function Layout() {
       clearTimeout(deferTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibility);
       clearInterval(interval);
     };
   }, []);

@@ -69,3 +69,17 @@ export async function removeQueuedOrder(clientOfflineId) {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+export async function clearOfflineCache() {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    return false;
+  }
+}

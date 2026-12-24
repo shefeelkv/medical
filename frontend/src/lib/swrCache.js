@@ -1,5 +1,6 @@
 // Tiny stale-while-revalidate cache (memory + localStorage) for instant tab switches and app startup.
 const PREFIX = 'swr_v1:';
+const MAX_AGE_MS = 6 * 60 * 60 * 1000; // 6 hours
 const memory = new Map();
 
 export function readCache(key) {
@@ -10,6 +11,10 @@ export function readCache(key) {
     const raw = localStorage.getItem(PREFIX + key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (parsed.ts && Date.now() - parsed.ts > MAX_AGE_MS) {
+      localStorage.removeItem(PREFIX + key);
+      return null;
+    }
     memory.set(key, parsed.data);
     return parsed.data;
   } catch {

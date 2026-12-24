@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearCache } from './swrCache';
 
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL ||
@@ -31,6 +32,9 @@ api.interceptors.response.use(
       const refresh = localStorage.getItem('refresh_token');
       if (!refresh) {
         localStorage.removeItem('access_token');
+        localStorage.removeItem('user');
+        localStorage.removeItem('last_snapshot_sync_at');
+        clearCache();
         if (window.location.pathname !== '/login') {
           window.location.href = '/login';
         }
@@ -51,6 +55,8 @@ api.interceptors.response.use(
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
         localStorage.removeItem('user');
+        localStorage.removeItem('last_snapshot_sync_at');
+        clearCache();
         window.location.href = '/login';
         return Promise.reject(refreshErr);
       }

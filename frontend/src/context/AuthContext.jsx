@@ -1,8 +1,19 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { clearOfflineCache } from '../lib/offlineDb';
 import { clearCache } from '../lib/swrCache';
 
 const AuthContext = createContext(null);
+
+function clearSessionCaches() {
+  clearCache();
+  clearOfflineCache();
+  try {
+    localStorage.removeItem('last_snapshot_sync_at');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -37,7 +48,7 @@ export function AuthProvider({ children }) {
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
           localStorage.removeItem('user');
-          clearCache();
+          clearSessionCaches();
         }
       })
       .finally(() => setLoading(false));
@@ -45,6 +56,7 @@ export function AuthProvider({ children }) {
 
   const login = async (username, password) => {
     const { data } = await api.post('/auth/login/', { username, password });
+    clearSessionCaches();
     localStorage.setItem('access_token', data.access);
     localStorage.setItem('refresh_token', data.refresh);
     localStorage.setItem('user', JSON.stringify(data.user));
@@ -62,7 +74,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');
-    clearCache();
+    clearSessionCaches();
     setUser(null);
   };
 
