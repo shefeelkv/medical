@@ -19,15 +19,16 @@ class Command(BaseCommand):
             return
 
         today = timezone.localdate()
-        due_count = 0
+        due_names = []
         overdue_count = 0
-        for shop in Shop.objects.filter(is_active=True):
+        for shop in Shop.objects.filter(is_active=True).order_by('name'):
             _, days_overdue, is_due = _compute_due_info(shop)
             if is_due and shop.last_visit_date != today:
-                due_count += 1
+                due_names.append(shop.name)
             if days_overdue > 0 and shop.last_visit_date != today:
                 overdue_count += 1
 
+        due_count = len(due_names)
         pending_orders = Order.objects.filter(
             status__in=['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED']
         ).count()
@@ -41,7 +42,11 @@ class Command(BaseCommand):
 
         parts = []
         if due_count > 0:
-            parts.append(f'{due_count} shops due' + (f' ({overdue_count} overdue)' if overdue_count else ''))
+            preview = ', '.join(due_names[:3])
+            if due_count > 3:
+                preview += f' +{due_count - 3} more'
+            due_str = f'{due_count} shops due' + (f' ({overdue_count} overdue)' if overdue_count else '')
+            parts.append(f'{due_str}: {preview}')
         if pending_orders > 0:
             parts.append(f'{pending_orders} pending deliveries')
         if near_expiry > 0:
@@ -54,7 +59,7 @@ class Command(BaseCommand):
         body = ' · '.join(parts)
         sent = send_push_to_roles(
             ['ADMIN', 'SALES', 'DELIVERY'],
-            title='MY SYNERGY — Today Summary',
+            title='MY SYNERGY — Today Visit Reminder',
             body=body,
             url='/',
             tag='daily-reminder',
