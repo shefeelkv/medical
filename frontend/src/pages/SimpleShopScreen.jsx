@@ -188,6 +188,8 @@ export default function SimpleShopScreen() {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [retForm, setRetForm] = useState({ product: '', qty: '1', unit_price: '', condition: 'GOOD' });
+  const [returnSoldItems, setReturnSoldItems] = useState([]);
+  const [returnLoading, setReturnLoading] = useState(false);
   const [showReminderModal, setShowReminderModal] = useState(false);
   const [remDays, setRemDays] = useState('26');
   const [remDate, setRemDate] = useState('');
@@ -702,6 +704,26 @@ export default function SimpleShopScreen() {
       notify(extractErrorMessage(err), 'error');
     }
   };
+
+  useEffect(() => {
+    if (!showReturnModal) return;
+    let active = true;
+    setReturnLoading(true);
+    api
+      .get(`/finance/returns/eligible/?shop=${id}`)
+      .then(({ data }) => {
+        if (!active) return;
+        const list = data?.items_by_shop?.[String(id)] || [];
+        setReturnSoldItems(list);
+      })
+      .catch(() => {
+        if (active) setReturnSoldItems([]);
+      })
+      .finally(() => {
+        if (active) setReturnLoading(false);
+      });
+    return () => { active = false; };
+  }, [showReturnModal, id]);
 
   const saveReturn = async (ev) => {
     ev.preventDefault();
@@ -1585,48 +1607,62 @@ export default function SimpleShopScreen() {
       {/* Return Modal with Condition: Good / Damaged / Expired */}
       <Modal open={showReturnModal} onClose={() => !saving && setShowReturnModal(false)} title="Return ചേർക്കുക">
         <form onSubmit={saveReturn} className="space-y-3">
-          <select
-            className="input py-3 text-base"
-            required
-            value={retForm.product}
-            onChange={(ev) => {
-              const p = products.find((x) => Number(x.id) === Number(ev.target.value));
-              setRetForm({ ...retForm, product: ev.target.value, unit_price: p ? String(getDefaultShopPrice(p)) : '' });
-            }}
-          >
-            <option value="">Select product...</option>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          <div className="grid grid-cols-3 gap-1.5">
-            {[
-              { id: 'GOOD', label: 'Good' },
-              { id: 'DAMAGED', label: 'Damaged' },
-              { id: 'EXPIRED', label: 'Expired' },
-            ].map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setRetForm({ ...retForm, condition: c.id })}
-                className={`rounded-xl py-2.5 text-xs font-bold ${
-                  retForm.condition === c.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
-                }`}
+          {returnLoading ? (
+            <p className="py-4 text-center text-xs text-slate-500">Loading sold items...</p>
+          ) : returnSoldItems.length === 0 ? (
+            <p className="rounded-xl bg-amber-50 p-3 text-center text-xs font-semibold text-amber-800">
+              ഈ shop-ലേക്ക് ഇതുവരെ sale / delivery നടന്നിട്ടില്ല.
+            </p>
+          ) : (
+            <>
+              <select
+                className="input py-3 text-base"
+                required
+                value={retForm.product}
+                onChange={(ev) => {
+                  const p = returnSoldItems.find((x) => Number(x.id) === Number(ev.target.value));
+                  setRetForm({ ...retForm, product: ev.target.value, unit_price: p ? String(p.last_price) : '' });
+                }}
               >
-                {c.label}
+                <option value="">Select sold product...</option>
+                {returnSoldItems.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (Sold: {p.sold_qty})
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'GOOD', label: 'Good' },
+                  { id: 'DAMAGED', label: 'Damaged' },
+                  { id: 'EXPIRED', label: 'Expired' },
+                ].map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setRetForm({ ...retForm, condition: c.id })}
+                    className={`rounded-xl py-2.5 text-xs font-bold ${
+                      retForm.condition === c.id ? 'bg-brand-800 text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {retForm.condition === 'GOOD'
+                  ? 'Good items return to sellable stock.'
+                  : 'Kept separately — never sold again.'}
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input type="number" min="1" required placeholder="Qty" className="input py-3 text-base" value={retForm.qty} onChange={(ev) => setRetForm({ ...retForm, qty: ev.target.value })} />
+                <input type="number" step="0.01" placeholder="Price" className="input py-3 text-base" value={retForm.unit_price} onChange={(ev) => setRetForm({ ...retForm, unit_price: ev.target.value })} />
+              </div>
+              <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+                {saving ? 'Saving...' : 'Save'}
               </button>
-            ))}
-          </div>
-          <p className="text-[11px] text-slate-500">
-            {retForm.condition === 'GOOD'
-              ? 'Good items return to sellable stock.'
-              : 'Kept separately — never sold again.'}
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            <input type="number" min="1" required placeholder="Qty" className="input py-3 text-base" value={retForm.qty} onChange={(ev) => setRetForm({ ...retForm, qty: ev.target.value })} />
-            <input type="number" step="0.01" placeholder="Price" className="input py-3 text-base" value={retForm.unit_price} onChange={(ev) => setRetForm({ ...retForm, unit_price: ev.target.value })} />
-          </div>
-          <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
-            {saving ? 'Saving...' : 'Save'}
-          </button>
+            </>
+          )}
         </form>
       </Modal>
 

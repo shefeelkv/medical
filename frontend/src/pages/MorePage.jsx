@@ -50,6 +50,8 @@ export default function MorePage() {
   });
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [retForm, setRetForm] = useState({ shop: '', product: '', qty: '1', unit_price: '', restock: true });
+  const [returnEligible, setReturnEligible] = useState({ shops: [], items_by_shop: {} });
+  const [returnLoading, setReturnLoading] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [savingShop, setSavingShop] = useState(false);
   const [savingReturn, setSavingReturn] = useState(false);
@@ -185,6 +187,20 @@ export default function MorePage() {
     }
   };
 
+  const openReturnModal = async () => {
+    setRetForm({ shop: '', product: '', qty: '1', unit_price: '', restock: true });
+    setShowReturnModal(true);
+    setReturnLoading(true);
+    try {
+      const { data } = await api.get('/finance/returns/eligible/');
+      setReturnEligible(data || { shops: [], items_by_shop: {} });
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setReturnLoading(false);
+    }
+  };
+
   const saveReturn = async (e) => {
     e.preventDefault();
     if (savingReturn) return;
@@ -277,7 +293,7 @@ export default function MorePage() {
         )}
 
         {canSell && (
-          <button onClick={() => setShowReturnModal(true)} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
+          <button onClick={openReturnModal} className="card flex flex-col items-center gap-1.5 p-4 text-center active:scale-[0.98]">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
               <RotateCcw className="h-5 w-5" />
             </div>
@@ -477,45 +493,72 @@ export default function MorePage() {
       {/* Return Modal */}
       <Modal open={showReturnModal} onClose={() => !savingReturn && setShowReturnModal(false)} title="Record Return">
         <form onSubmit={saveReturn} className="space-y-3">
-          <div>
-            <label className="label">Shop *</label>
-            <select className="input py-3 text-base" required value={retForm.shop} onChange={(e) => setRetForm({ ...retForm, shop: e.target.value })}>
-              <option value="">Select shop...</option>
-              {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Product *</label>
-            <select
-              className="input py-3 text-base"
-              required
-              value={retForm.product}
-              onChange={(e) => {
-                const p = products.find((x) => Number(x.id) === Number(e.target.value));
-                setRetForm({ ...retForm, product: e.target.value, unit_price: p ? String(p.default_selling_price) : '' });
-              }}
-            >
-              <option value="">Select product...</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label">Qty *</label>
-              <input type="number" min="1" required className="input py-3 text-base" value={retForm.qty} onChange={(e) => setRetForm({ ...retForm, qty: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Price (₹)</label>
-              <input type="number" step="0.01" className="input py-3 text-base" value={retForm.unit_price} onChange={(e) => setRetForm({ ...retForm, unit_price: e.target.value })} />
-            </div>
-          </div>
-          <label className="flex items-center gap-2 py-1 text-sm font-medium text-slate-700">
-            <input type="checkbox" className="h-4 w-4" checked={retForm.restock} onChange={(e) => setRetForm({ ...retForm, restock: e.target.checked })} />
-            Add back to stock
-          </label>
-          <button type="submit" disabled={savingReturn} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
-            {savingReturn ? 'Saving...' : 'Save Return'}
-          </button>
+          {returnLoading ? (
+            <p className="py-4 text-center text-xs text-slate-500">Loading sold items...</p>
+          ) : returnEligible.shops.length === 0 ? (
+            <p className="rounded-xl bg-amber-50 p-3 text-center text-xs font-semibold text-amber-800">
+              ഇതുവരെ sale / delivery നടന്ന shops ഒന്നുമില്ല.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="label">Shop *</label>
+                <select
+                  className="input py-3 text-base"
+                  required
+                  value={retForm.shop}
+                  onChange={(e) => setRetForm({ ...retForm, shop: e.target.value, product: '', unit_price: '' })}
+                >
+                  <option value="">Select shop...</option>
+                  {returnEligible.shops.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Product *</label>
+                <select
+                  className="input py-3 text-base"
+                  required
+                  disabled={!retForm.shop}
+                  value={retForm.product}
+                  onChange={(e) => {
+                    const soldList = returnEligible.items_by_shop?.[String(retForm.shop)] || [];
+                    const p = soldList.find((x) => Number(x.id) === Number(e.target.value));
+                    setRetForm({
+                      ...retForm,
+                      product: e.target.value,
+                      unit_price: p ? String(p.last_price) : '',
+                    });
+                  }}
+                >
+                  <option value="">{retForm.shop ? 'Select sold product...' : 'First select a shop...'}</option>
+                  {(returnEligible.items_by_shop?.[String(retForm.shop)] || []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (Sold: {p.sold_qty})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label">Qty *</label>
+                  <input type="number" min="1" required className="input py-3 text-base" value={retForm.qty} onChange={(e) => setRetForm({ ...retForm, qty: e.target.value })} />
+                </div>
+                <div>
+                  <label className="label">Price (₹)</label>
+                  <input type="number" step="0.01" className="input py-3 text-base" value={retForm.unit_price} onChange={(e) => setRetForm({ ...retForm, unit_price: e.target.value })} />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 py-1 text-sm font-medium text-slate-700">
+                <input type="checkbox" className="h-4 w-4" checked={retForm.restock} onChange={(e) => setRetForm({ ...retForm, restock: e.target.checked })} />
+                Add back to stock
+              </label>
+              <button type="submit" disabled={savingReturn} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+                {savingReturn ? 'Saving...' : 'Save Return'}
+              </button>
+            </>
+          )}
         </form>
       </Modal>
     </div>

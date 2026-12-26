@@ -1,6 +1,6 @@
 from decimal import Decimal
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Max, Sum
 from django.utils import timezone
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -8,6 +8,7 @@ from rest_framework.response import Response
 
 from accounts.permissions import IsAdminOrSales, IsAdminRole
 from audit.utils import log_audit
+from deliveries.models import DeliveryItem
 from inventory.services import InventoryService
 from shops.models import Shop
 from .models import Expense, LedgerEntry, Payment, SalesReturn, SalesReturnItem
@@ -252,6 +253,53 @@ class SalesReturnViewSet(viewsets.ModelViewSet):
     queryset = SalesReturn.objects.select_related('shop', 'order').prefetch_related('items__product').all()
     serializer_class = SalesReturnSerializer
     permission_classes = [IsAdminOrSales]
+
+    @action(detail=False, methods=['get'])
+    def eligible(self, request):
+        """Return only shops where sales/deliveries happened and items sold to each shop."""
+        qs = DeliveryItem.objects.filter(
+            delivery__order__shop__is_active=True,
+            delivered_base_qty__gt=0,
+        )
+        shop_id = request.query_params.get('shop')
+        if shop_id:
+            qs = qs.filter(delivery__order__shop_id=shop_id)
+
+        rows = (
+            qs.values(
+                'delivery__order__shop_id',
+                'delivery__order__shop__name',
+                'order_item__product_id',
+                'order_item__product__name',
+            )
+            .annotate(
+                sold_qty=Sum('delivered_base_qty'),
+                last_price=Max('unit_price_snapshot'),
+            )
+            .order_by('delivery__order__shop__name', 'order_item__product__name')
+        )
+
+        shops_map = {}
+        items_by_shop = {}
+        for r in rows:
+            sid = r['delivery__order__shop_id']
+            sname = r['delivery__order__shop__name']
+            pid = r['order_item__product_id']
+            pname = r['order_item__product__name']
+            if sid not in shops_map:
+                shops_map[sid] = {'id': sid, 'name': sname}
+                items_by_shop[str(sid)] = []
+            items_by_shop[str(sid)].append({
+                'id': pid,
+                'name': pname,
+                'sold_qty': int(r['sold_qty'] or 0),
+                'last_price': float(r['last_price'] or 0),
+            })
+
+        return Response({
+            'shops': list(shops_map.values()),
+            'items_by_shop': items_by_shop,
+        })
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
