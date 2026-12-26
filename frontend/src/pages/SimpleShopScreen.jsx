@@ -602,7 +602,14 @@ export default function SimpleShopScreen() {
     const text = encodeURIComponent(buildShareText(bill, { includeGstin: showGstin, plain: false }));
     const phone = String(bill.shop_phone || '').replace(/\D/g, '');
     const waPhone = phone.length === 10 ? `91${phone}` : phone;
-    window.open(waPhone ? `https://wa.me/${waPhone}?text=${text}` : `https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
+    const webUrl = waPhone ? `https://wa.me/${waPhone}?text=${text}` : `https://wa.me/?text=${text}`;
+    const isAndroid = /Android/i.test(navigator.userAgent || '');
+    if (isAndroid) {
+      const query = waPhone ? `phone=${waPhone}&text=${text}` : `text=${text}`;
+      window.location.href = `intent://send?${query}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+      return;
+    }
+    window.open(webUrl, '_blank', 'noopener,noreferrer');
   };
 
   const openHistory = async () => {
