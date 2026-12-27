@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vaidyaerp-shell-v6';
+const CACHE_NAME = 'vaidyaerp-shell-v7';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg', '/logo.png', '/notif-icon.png', '/notif-badge.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

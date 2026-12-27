@@ -4,7 +4,7 @@
   "description": "MY SYNERGY — Ayurvedic Products Distribution",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f6f7f5",
+  "background_color": "#0f3d2e",
   "theme_color": "#0f3d2e",
   "orientation": "portrait-primary",
   "icons": [

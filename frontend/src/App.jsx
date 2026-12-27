@@ -21,8 +21,12 @@ function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Loading...
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-brand-800 to-brand-950 p-6 text-center text-white">
+        <div className="flex h-20 w-20 animate-pulse items-center justify-center rounded-3xl bg-white p-3 shadow-2xl">
+          <img src="/notif-icon.png" alt="MY SYNERGY" className="h-full w-full object-contain" />
+        </div>
+        <p className="mt-4 text-xl font-extrabold tracking-wider">MY SYNERGY</p>
+        <p className="mt-1 text-xs uppercase tracking-widest text-brand-200">Ayurvedic Distribution</p>
       </div>
     );
   }

@@ -14,7 +14,22 @@
     <title>MY SYNERGY</title>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(160deg,#0f3d2e 0%,#14533e 60%,#0b2e22 100%);color:#fff;font-family:Inter,system-ui,sans-serif;padding:24px;text-align:center;">
+        <div style="width:88px;height:88px;border-radius:24px;background:#fff;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;animation:synergyPulse 1.6s ease-in-out infinite;">
+          <img src="/notif-icon.png" alt="MY SYNERGY" style="width:100%;height:100%;object-fit:contain;" />
+        </div>
+        <div style="margin-top:18px;font-size:22px;font-weight:800;letter-spacing:0.06em;">MY SYNERGY</div>
+        <div style="margin-top:4px;font-size:12px;color:#b7decb;letter-spacing:0.08em;text-transform:uppercase;">Ayurvedic Distribution</div>
+        <div style="margin-top:22px;width:140px;height:4px;border-radius:999px;background:rgba(255,255,255,0.18);overflow:hidden;">
+          <div style="width:45%;height:100%;border-radius:999px;background:#d4a84f;animation:synergyBar 1.1s ease-in-out infinite;"></div>
+        </div>
+      </div>
+      <style>
+        @keyframes synergyPulse { 0%,100%{transform:scale(1);} 50%{transform:scale(1.04);} }
+        @keyframes synergyBar { 0%{transform:translateX(-100%);} 100%{transform:translateX(260%);} }
+      </style>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
