@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vaidyaerp-shell-v5';
+const CACHE_NAME = 'vaidyaerp-shell-v6';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg', '/logo.png', '/notif-icon.png', '/notif-badge.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -23,11 +23,19 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        if (res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
         return res;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === 'navigate') return caches.match('/index.html');
+          return Response.error();
+        })
+      )
   );
 });
 
