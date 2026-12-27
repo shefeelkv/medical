@@ -119,15 +119,20 @@ export default function TodayPage() {
       })
       .finally(() => setLoading(false));
 
-    api
-      .get('/inventory/batches/summary/')
-      .then((stRes) => {
-        setStockInfo(stRes.data);
-        writeCache('stock_summary', stRes.data);
-      })
-      .catch(() => {
-        // Keep cached stock info if background refresh fails
-      });
+    if (isAdmin && !readCache('setup_done_v1')) {
+      api
+        .get('/inventory/batches/summary/')
+        .then((stRes) => {
+          setStockInfo(stRes.data);
+          writeCache('stock_summary', stRes.data);
+          const hasP = (stRes.data?.products || []).length > 0;
+          const hasS = (stRes.data?.total_owned_units || 0) + (stRes.data?.total_consignment_units || 0) > 0;
+          if (hasP && hasS) writeCache('setup_done_v1', true);
+        })
+        .catch(() => {
+          // Keep cached stock info if background refresh fails
+        });
+    }
   };
 
   useEffect(() => {

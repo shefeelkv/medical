@@ -1,5 +1,6 @@
 from decimal import Decimal
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -173,11 +174,15 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def sync_snapshot(self, request):
-        products = Product.objects.filter(is_active=True).select_related('category').prefetch_related('stock_batches')
-        special_prices = ShopProductPrice.objects.all()
+        products = (
+            Product.objects.filter(is_active=True)
+            .select_related('category')
+            .annotate(avail=Coalesce(Sum('stock_batches__quantity_available'), 0))
+        )
+        special_prices = ShopProductPrice.objects.values('shop_id', 'product_id', 'selling_price')
         price_map = {}
         for sp in special_prices:
-            price_map.setdefault(sp.shop_id, {})[sp.product_id] = float(sp.selling_price)
+            price_map.setdefault(sp['shop_id'], {})[sp['product_id']] = float(sp['selling_price'])
         return Response(
             {
                 'products': [
@@ -189,7 +194,7 @@ class ProductViewSet(viewsets.ModelViewSet):
                         'default_selling_price': float(p.default_selling_price),
                         'base_unit': p.base_unit,
                         'box_conversion_qty': p.box_conversion_qty,
-                        'available_stock': sum((b.quantity_available or 0) for b in p.stock_batches.all()),
+                        'available_stock': int(p.avail or 0),
                     }
                     for p in products
                 ],

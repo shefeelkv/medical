@@ -1,6 +1,6 @@
 // Tiny stale-while-revalidate cache (memory + localStorage) for instant tab switches and app startup.
 const PREFIX = 'swr_v1:';
-const MAX_AGE_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (stale-while-revalidate)
 const memory = new Map();
 
 export function readCache(key) {

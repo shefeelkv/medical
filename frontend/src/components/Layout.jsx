@@ -44,7 +44,7 @@ export default function Layout() {
         if (conflicts > 0) notify(`${conflicts} order(s) need review`, 'error');
       }
       const lastSync = Number(localStorage.getItem('last_snapshot_sync_at') || 0);
-      if (force || queued.length > 0 || Date.now() - lastSync > 300000) {
+      if (force || queued.length > 0 || Date.now() - lastSync > 1800000) {
         const [sRes, pRes, rRes, oRes] = await Promise.all([
           api.get('/shops/sync_snapshot/'),
           api.get('/products/sync_snapshot/'),
@@ -91,17 +91,17 @@ export default function Layout() {
 
   useEffect(() => {
     getQueuedOrders().then((q) => setQueueCount(q.length)).catch(() => {});
-    const deferTimer = setTimeout(() => syncOffline(false), 4000);
+    const deferTimer = setTimeout(() => syncOffline(false), 6000);
     const onOnline = () => {
       setOnline(true);
-      syncOffline(true);
+      syncOffline(false);
     };
     const onOffline = () => setOnline(false);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         const lastSync = Number(localStorage.getItem('last_snapshot_sync_at') || 0);
-        if (Date.now() - lastSync > 30000) {
-          syncOffline(true);
+        if (Date.now() - lastSync > 1800000) {
+          syncOffline(false);
         }
       }
     };
