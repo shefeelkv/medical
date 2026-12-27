@@ -3,10 +3,17 @@
 @tailwind utilities;
 
 @layer base {
+  html, body {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     background-color: #f6f7f5;
     color: #0f241c;
+  }
+  button, a, input, select {
+    touch-action: manipulation;
   }
 }
 

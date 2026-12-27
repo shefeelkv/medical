@@ -581,6 +581,8 @@ class ShopViewSet(viewsets.ModelViewSet):
                         notes=notes,
                         created_by=request.user,
                     )
+                    del_items_to_create = []
+                    ois_to_update = []
                     for oi, del_qty, del_base_qty, unit_type in delivered_items_to_process:
                         deductions = InventoryService.deduct_fefo(
                             product=oi.product,
@@ -594,19 +596,21 @@ class ShopViewSet(viewsets.ModelViewSet):
                         line_val = Decimal('0.00')
                         for batch, taken_qty in deductions:
                             lt = oi.unit_price * taken_qty
-                            DeliveryItem.objects.create(
-                                delivery=delivery,
-                                order_item=oi,
-                                batch=batch,
-                                ownership_type=batch.ownership_type,
-                                delivered_base_qty=taken_qty,
-                                unit_price_snapshot=oi.unit_price,
-                                unit_cost_snapshot=batch.unit_cost,
-                                line_total=lt,
+                            del_items_to_create.append(
+                                DeliveryItem(
+                                    delivery=delivery,
+                                    order_item=oi,
+                                    batch=batch,
+                                    ownership_type=batch.ownership_type,
+                                    delivered_base_qty=taken_qty,
+                                    unit_price_snapshot=oi.unit_price,
+                                    unit_cost_snapshot=batch.unit_cost,
+                                    line_total=lt,
+                                )
                             )
                             line_val += lt
                         oi.base_quantity_delivered += del_base_qty
-                        oi.save(update_fields=['base_quantity_delivered'])
+                        ois_to_update.append(oi)
                         delivered_total += line_val
                         delivered_summary.append(
                             {
@@ -619,6 +623,11 @@ class ShopViewSet(viewsets.ModelViewSet):
                                 'line_total': float(line_val),
                             }
                         )
+
+                    if del_items_to_create:
+                        DeliveryItem.objects.bulk_create(del_items_to_create)
+                    if ois_to_update:
+                        OrderItem.objects.bulk_update(ois_to_update, ['base_quantity_delivered'])
 
                     delivery.total_delivered_amount = delivered_total
                     delivery.save(update_fields=['total_delivered_amount'])
