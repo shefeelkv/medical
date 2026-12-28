@@ -201,11 +201,14 @@ export default function TodayPage() {
   const restQueue = frontQueue.slice(1);
   const hasCustomOrder = queue.pinnedIds.length > 0 || queue.orderIds.length > 0;
 
-  // First-time setup checks
-  const hasProducts = (stockInfo?.products || []).length > 0;
+  // First-time setup checks (never reappear once shops + products/usage exist or dismissed)
+  const cachedProds = readCache('sync_products') || readCache('products_list') || [];
+  const hasProducts = (stockInfo?.products || cachedProds).length > 0;
   const hasStock = (stockInfo?.total_owned_units || 0) + (stockInfo?.total_consignment_units || 0) > 0;
   const hasShops = total > 0;
-  const setupDone = hasProducts && hasStock && hasShops;
+  const setupDone =
+    Boolean(readCache('setup_done_v1')) ||
+    (hasShops && (hasProducts && hasStock || visited > 0 || totalBal !== 0));
 
   const setupSteps = [
     { num: 1, done: hasProducts, label: 'Products ചേർക്കുക', to: '/products', btn: 'Products ചേർക്കുക' },
