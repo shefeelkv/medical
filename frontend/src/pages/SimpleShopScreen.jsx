@@ -14,10 +14,12 @@ import {
   ArrowRight,
   Trash2,
   Truck,
+  Printer,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { getCache, queueOfflineOrder, removeCacheKey } from '../lib/offlineDb';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { printViaBluetoothBle, printViaBrowser58mm, printViaRawBt } from '../lib/thermalPrint';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate, todayISO } from '../lib/format';
@@ -180,6 +182,8 @@ export default function SimpleShopScreen() {
   const [savingMode, setSavingMode] = useState(null); // 'order' | 'deliver' | null
   const [savedBill, setSavedBill] = useState(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printingBle, setPrintingBle] = useState(false);
   const [showGstin, setShowGstin] = useState(false);
 
   // Popovers / Modals
@@ -1440,15 +1444,24 @@ export default function SimpleShopScreen() {
               <MessageCircle className="h-5 w-5" /> {receipt ? 'Share receipt' : orderOnly ? 'Share order' : 'Share bill'}
             </button>
 
-            <button
-              type="button"
-              disabled={pdfLoading}
-              onClick={() => downloadPdf(savedBill)}
-              className="btn-secondary w-full py-3 text-sm font-bold"
-            >
-              <Download className="h-4 w-4" />{' '}
-              {pdfLoading ? 'Generating PDF...' : receipt ? 'PDF Receipt' : orderOnly ? 'PDF Order' : 'PDF Bill'}
-            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={pdfLoading}
+                onClick={() => downloadPdf(savedBill)}
+                className="btn-secondary w-full py-3 text-sm font-bold"
+              >
+                <Download className="h-4 w-4" />{' '}
+                {pdfLoading ? 'Generating...' : receipt ? 'PDF Receipt' : orderOnly ? 'PDF Order' : 'PDF Bill'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(true)}
+                className="btn-secondary w-full border-brand-300 bg-brand-50/70 py-3 text-sm font-bold text-brand-900 hover:bg-brand-100"
+              >
+                <Printer className="h-4 w-4" /> Print
+              </button>
+            </div>
 
             {/* Next shop button */}
             {nextShop ? (
@@ -1467,6 +1480,57 @@ export default function SimpleShopScreen() {
           </div>
         );
       })()}
+
+      {/* Mini Thermal / Bluetooth Print Modal */}
+      <Modal open={showPrintModal} onClose={() => !printingBle && setShowPrintModal(false)} title="Print Receipt (Mini Printer)">
+        {savedBill && (
+          <div className="space-y-2.5">
+            <p className="text-xs text-slate-500">
+              നിങ്ങളുടെ Bluetooth / Portable Thermal Printer (58mm) തിരഞ്ഞെടുക്കുക:
+            </p>
+            <button
+              type="button"
+              disabled={printingBle}
+              onClick={async () => {
+                setPrintingBle(true);
+                try {
+                  const devName = await printViaBluetoothBle(savedBill, { includeGstin: showGstin });
+                  notify(`Printed on ${devName}`);
+                  setShowPrintModal(false);
+                } catch (err) {
+                  notify(err?.message || 'Bluetooth print failed', 'error');
+                } finally {
+                  setPrintingBle(false);
+                }
+              }}
+              className="btn-primary w-full py-3.5 text-sm font-bold"
+            >
+              <Printer className="h-4 w-4" />
+              {printingBle ? 'Connecting & Printing...' : 'Bluetooth Printer (Direct)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                printViaRawBt(savedBill, { includeGstin: showGstin });
+                setShowPrintModal(false);
+              }}
+              className="btn-secondary w-full py-3 text-sm font-bold"
+            >
+              RawBT App (Classic Bluetooth)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowPrintModal(false);
+                printViaBrowser58mm(savedBill, { includeGstin: showGstin });
+              }}
+              className="btn-secondary w-full py-3 text-sm font-bold"
+            >
+              Phone Print (58mm Receipt)
+            </button>
+          </div>
+        )}
+      </Modal>
 
       {/* More Menu Modal (rare actions: Return, Reminder, Price Edit) */}
       <Modal open={showMoreMenu} onClose={() => setShowMoreMenu(false)} title="More">
