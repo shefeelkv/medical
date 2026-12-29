@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
-import { saveCache } from '../lib/offlineDb';
+import { getCache, saveCache } from '../lib/offlineDb';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatDate } from '../lib/format';
@@ -96,13 +96,24 @@ export default function TodayPage() {
   const load = () => {
     setLoadError(false);
     const hasCachedSummary = Boolean(readCache('today_summary'));
-    if (!hasCachedSummary) setLoading(true);
+    if (!hasCachedSummary && !summary) {
+      setLoading(true);
+      getCache('today_summary')
+        .then((offlineSum) => {
+          if (offlineSum && !readCache('today_summary')) {
+            setSummary(offlineSum);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+    }
 
     api
       .get('/shops/due_today/?view=summary')
       .then((sRes) => {
         setSummary(sRes.data);
         writeCache('today_summary', sRes.data);
+        saveCache('today_summary', sRes.data).catch(() => {});
         if (Array.isArray(sRes.data?.shops)) {
           writeCache('sync_shops', sRes.data.shops);
           saveCache('shops', sRes.data.shops).catch(() => {});
@@ -117,7 +128,7 @@ export default function TodayPage() {
         }
       })
       .catch(() => {
-        if (!readCache('today_summary')) setLoadError(true);
+        if (!readCache('today_summary') && !summary) setLoadError(true);
       })
       .finally(() => setLoading(false));
 

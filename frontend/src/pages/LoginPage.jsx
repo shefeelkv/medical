@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { extractErrorMessage } from '../lib/api';
+import { api, extractErrorMessage } from '../lib/api';
+import { writeCache } from '../lib/swrCache';
+import { saveCache } from '../lib/offlineDb';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -19,6 +21,18 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(username.trim(), password);
+      try {
+        const res = await Promise.race([
+          api.get('/shops/due_today/?view=summary'),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1200)),
+        ]);
+        if (res?.data) {
+          writeCache('today_summary', res.data);
+          saveCache('today_summary', res.data).catch(() => {});
+        }
+      } catch {
+        // TodayPage will finish loading in background
+      }
       navigate('/', { replace: true });
     } catch (err) {
       setError(extractErrorMessage(err) || 'Invalid credentials');
