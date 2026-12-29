@@ -810,10 +810,27 @@ export default function SimpleShopScreen() {
     });
   };
 
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const onUp = () => setIsOnline(true);
+    const onDown = () => setIsOnline(false);
+    window.addEventListener('online', onUp);
+    window.addEventListener('offline', onDown);
+    return () => {
+      window.removeEventListener('online', onUp);
+      window.removeEventListener('offline', onDown);
+    };
+  }, []);
+
   if (!shop) return <SkeletonRows rows={6} />;
 
   return (
     <div className={step === 1 && itemCount > 0 ? 'space-y-3 pb-24' : 'space-y-3 pb-8'}>
+      {!isOnline && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+          Offline Mode — ഇപ്പോൾ എടുക്കുന്ന ഓർഡറുകൾ ഫോണിൽ സേവ് ആകും, ഇന്റർനെറ്റ് വരുമ്പോൾ തനിയെ Sync ആകും.
+        </div>
+      )}
       {/* Header with subtle More button for rare actions */}
       <div className="flex items-center gap-2">
         {step === 2 ? (

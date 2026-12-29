@@ -389,8 +389,27 @@ class ExpenseViewSet(viewsets.ModelViewSet):
             request=self.request,
         )
 
-    def destroy(self, request, *args, **kwargs):
-        return Response(
-            {'detail': 'Historical expense records cannot be deleted.'},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+    def perform_update(self, serializer):
+        exp = serializer.save()
+        log_audit(
+            user=self.request.user, action='UPDATE', entity_type='Expense',
+            entity_id=exp.id, summary=f'Updated expense {exp.category} ₹{exp.amount}',
+            request=self.request,
         )
+
+    def destroy(self, request, *args, **kwargs):
+        if not (request.user.is_superuser or request.user.has_any_role('ADMIN')):
+            return Response(
+                {'detail': 'Only Admin can delete expense records.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        exp = self.get_object()
+        summary = f'Deleted expense {exp.category} ₹{exp.amount} ({exp.expense_date})'
+        exp_id = exp.id
+        exp.delete()
+        log_audit(
+            user=request.user, action='DELETE', entity_type='Expense',
+            entity_id=exp_id, summary=summary,
+            request=request,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)

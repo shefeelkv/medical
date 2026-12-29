@@ -19,6 +19,7 @@ import {
   BellRing,
   ChevronRight,
   Trash2,
+  Search,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { removeCacheKey, saveCache } from '../lib/offlineDb';
@@ -42,6 +43,7 @@ export default function MorePage() {
   const navigate = useNavigate();
 
   const [shops, setShops] = useState(() => readCache('shops_list') || []);
+  const [shopSearch, setShopSearch] = useState('');
   const [products, setProducts] = useState(() => readCache('products_list') || []);
   const [showShopModal, setShowShopModal] = useState(false);
   const [editingShop, setEditingShop] = useState(null);
@@ -339,12 +341,37 @@ export default function MorePage() {
       {/* Edit Shops & Reminder Days (Sales & Admin only) */}
       {canSell && (
         <div className="card overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-            <Bell className="h-4 w-4 text-gold-500" />
-            <h2 className="text-sm font-bold text-brand-900">Edit Shops & Reminder Days</h2>
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Bell className="h-4 w-4 text-gold-500" />
+              <h2 className="text-sm font-bold text-brand-900">Edit Shops & Reminder Days</h2>
+            </div>
+            <span className="text-xs font-semibold text-slate-400">{shops.length}</span>
           </div>
+          {shops.length > 0 && (
+            <div className="border-b border-slate-100 px-3 py-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  className="input py-2 pl-9 text-xs"
+                  placeholder="Search shop name or place..."
+                  value={shopSearch}
+                  onChange={(e) => setShopSearch(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
           <div className="divide-y divide-slate-100">
-            {shops.map((s) => (
+            {shops
+              .filter((s) => {
+                const q = shopSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (s.name || '').toLowerCase().includes(q) ||
+                  (s.place || '').toLowerCase().includes(q)
+                );
+              })
+              .map((s) => (
               <button
                 key={s.id}
                 onClick={() => openEditShop(s)}

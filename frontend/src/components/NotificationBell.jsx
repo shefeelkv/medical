@@ -189,6 +189,19 @@ export default function NotificationBell({ compact = false }) {
     }
   };
 
+  const handleMarkAllRead = () => {
+    if (unread === 0) return;
+    api.post('/auth/notifications/mark-read/', {}).catch(() => {});
+    saveInbox(
+      items.map((n) => ({ ...n, is_read: true })),
+      0
+    );
+  };
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayItems = items.filter((n) => (n.created_at || '').slice(0, 10) === todayStr);
+  const earlierItems = items.filter((n) => (n.created_at || '').slice(0, 10) !== todayStr);
+
   return (
     <>
       <button
@@ -231,6 +244,15 @@ export default function NotificationBell({ compact = false }) {
                   )}
                 </div>
                 <div className="flex items-center gap-1.5">
+                  {unread > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRead}
+                      className="rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                    >
+                      Mark read
+                    </button>
+                  )}
                   {items.length > 0 && (
                     <button
                       type="button"
@@ -252,7 +274,7 @@ export default function NotificationBell({ compact = false }) {
                 </div>
               </div>
 
-              <div className="flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+              <div className="flex-1 overflow-y-auto overscroll-contain">
                 {items.length === 0 ? (
                   <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
                     <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
@@ -264,14 +286,38 @@ export default function NotificationBell({ compact = false }) {
                     </p>
                   </div>
                 ) : (
-                  items.map((item) => (
-                    <SwipeableNotificationItem
-                      key={item.id}
-                      item={item}
-                      onOpen={handleOpenItem}
-                      onDismiss={handleDismiss}
-                    />
-                  ))
+                  <div className="divide-y divide-slate-100">
+                    {todayItems.length > 0 && (
+                      <>
+                        <div className="bg-slate-50 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Today ({todayItems.length})
+                        </div>
+                        {todayItems.map((item) => (
+                          <SwipeableNotificationItem
+                            key={item.id}
+                            item={item}
+                            onOpen={handleOpenItem}
+                            onDismiss={handleDismiss}
+                          />
+                        ))}
+                      </>
+                    )}
+                    {earlierItems.length > 0 && (
+                      <>
+                        <div className="bg-slate-50 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Earlier ({earlierItems.length})
+                        </div>
+                        {earlierItems.map((item) => (
+                          <SwipeableNotificationItem
+                            key={item.id}
+                            item={item}
+                            onOpen={handleOpenItem}
+                            onDismiss={handleDismiss}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
