@@ -519,13 +519,18 @@ class ShopViewSet(viewsets.ModelViewSet):
                 if custom_price is not None and str(custom_price) != '':
                     custom_dec = Decimal(str(custom_price))
                     if row.get('save_shop_price', True) and custom_dec != applicable_price:
-                        sp_obj, _ = ShopProductPrice.objects.update_or_create(
-                            shop=shop,
-                            product=product,
-                            defaults={'selling_price': custom_dec, 'updated_by': request.user},
-                        )
-                        price_map[product.id] = sp_obj
-                        applicable_price = custom_dec
+                        if custom_dec == product.default_selling_price:
+                            ShopProductPrice.objects.filter(shop=shop, product=product).delete()
+                            price_map.pop(product.id, None)
+                            applicable_price = product.default_selling_price
+                        else:
+                            sp_obj, _ = ShopProductPrice.objects.update_or_create(
+                                shop=shop,
+                                product=product,
+                                defaults={'selling_price': custom_dec, 'updated_by': request.user},
+                            )
+                            price_map[product.id] = sp_obj
+                            applicable_price = custom_dec
                     unit_price = custom_dec
                     is_overridden = custom_dec != applicable_price
                 else:

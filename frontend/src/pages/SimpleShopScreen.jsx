@@ -394,14 +394,17 @@ export default function SimpleShopScreen() {
         const dQty = orderOnly
           ? 0
           : Math.min(x.maxDeliver, Math.max(0, Number(deliveredMap[x.product.id] ?? 0)));
-        const defaultSp = Number(x.product.default_selling_price);
+        const entry = cart[x.product.id];
         return {
           product: x.product.id,
           unit_type: x.unit_type,
           ordered_qty: x.qty,
           delivered_qty: dQty,
           unit_price: x.rate,
-          save_shop_price: cart[x.product.id]?.unit_price !== undefined && x.rate !== defaultSp,
+          save_shop_price:
+            entry?.unit_price !== undefined
+              ? Boolean(entry?.saveForShop ?? true)
+              : false,
         };
       });
 
@@ -439,6 +442,7 @@ export default function SimpleShopScreen() {
       clearCache('today_summary');
       clearCache('stock_summary');
       clearCache('deliveries_pending');
+      clearCache('sync_shop_prices');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
       notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
@@ -1004,7 +1008,25 @@ export default function SimpleShopScreen() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-bold text-slate-900">{p.name}</p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <span className="font-semibold text-brand-800">{money(rate)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPriceTarget({
+                              product: p,
+                              value: String(rate),
+                              saveForShop: e.saveForShop ?? true,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold active:scale-95 ${
+                            rate !== Number(p.default_selling_price)
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-brand-50 text-brand-800'
+                          }`}
+                          title="Tap to change price for this shop"
+                        >
+                          {money(rate)}
+                          <span className="text-[10px] opacity-75">✎</span>
+                        </button>
                         <span>Stock: {p.available_stock}</span>
                         {e.qty > 0 && (
                           <span className="font-bold text-brand-800">{money(lineTotal)}</span>
@@ -1646,11 +1668,29 @@ export default function SimpleShopScreen() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              updateCart(priceTarget.product.id, { unit_price: priceTarget.value });
+              updateCart(priceTarget.product.id, {
+                unit_price: priceTarget.value,
+                saveForShop: priceTarget.saveForShop ?? true,
+              });
               setPriceTarget(null);
             }}
             className="space-y-4"
           >
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Default Rate: <strong>{money(priceTarget.product.default_selling_price)}</strong></span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPriceTarget({
+                    ...priceTarget,
+                    value: String(priceTarget.product.default_selling_price),
+                  })
+                }
+                className="font-semibold text-brand-700 underline"
+              >
+                Reset to Default
+              </button>
+            </div>
             <input
               type="number"
               inputMode="decimal"
@@ -1661,6 +1701,15 @@ export default function SimpleShopScreen() {
               value={priceTarget.value}
               onChange={(e) => setPriceTarget({ ...priceTarget, value: e.target.value })}
             />
+            <label className="flex items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={priceTarget.saveForShop ?? true}
+                onChange={(e) => setPriceTarget({ ...priceTarget, saveForShop: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-brand-700"
+              />
+              <span>ഈ കടയ്ക്ക് സ്ഥിരം റേറ്റ് ആക്കുക (Save for this shop)</span>
+            </label>
             <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">
               Save Price
             </button>

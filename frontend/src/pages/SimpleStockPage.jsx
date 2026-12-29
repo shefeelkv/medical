@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, AlertTriangle, Clock, Search, PackagePlus } from 'lucide-react';
+import { Plus, AlertTriangle, Clock, Search, PackagePlus, Pencil } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useAuth } from '../context/AuthContext';
@@ -32,6 +32,11 @@ export default function SimpleStockPage() {
   const [addProd, setAddProd] = useState(null);
   const [addQty, setAddQty] = useState('1');
   const [addUnit, setAddUnit] = useState('PIECE');
+
+  // Quick Edit Rate modal
+  const [rateProd, setRateProd] = useState(null);
+  const [rateSell, setRateSell] = useState('');
+  const [rateCost, setRateCost] = useState('');
 
   // Purchase modals (Wholesale / Consignment)
   const [showWholesale, setShowWholesale] = useState(false);
@@ -305,7 +310,8 @@ export default function SimpleStockPage() {
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    Owned: <strong>{p.owned_stock}</strong>
+                    Rate: <strong>{formatCurrency(p.default_selling_price)}</strong>
+                    {' · '}Owned: <strong>{p.owned_stock}</strong>
                     {' · '}Cons: <strong>{p.consignment_stock}</strong>
                     {p.pending_qty > 0 && (
                       <span className="text-gold-700"> · Pending: <strong>{p.pending_qty}</strong></span>
@@ -313,17 +319,31 @@ export default function SimpleStockPage() {
                   </p>
                 </div>
                 {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddProd(p);
-                      setAddUnit(p.box_conversion_qty > 1 ? 'BOX' : 'PIECE');
-                      setAddQty('1');
-                    }}
-                    className="btn-primary shrink-0 px-3.5 py-2.5 text-xs font-bold"
-                  >
-                    <Plus className="h-4 w-4" /> Add
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRateProd(p);
+                        setRateSell(String(p.default_selling_price ?? 0));
+                        setRateCost(String(p.purchase_price ?? 0));
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 active:scale-95"
+                      title="Edit Product Rate"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddProd(p);
+                        setAddUnit(p.box_conversion_qty > 1 ? 'BOX' : 'PIECE');
+                        setAddQty('1');
+                      }}
+                      className="btn-primary px-3.5 py-2.5 text-xs font-bold"
+                    >
+                      <Plus className="h-4 w-4" /> Add
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -755,6 +775,68 @@ export default function SimpleStockPage() {
             {saving ? 'Saving...' : 'Save Supplier'}
           </button>
         </form>
+      </Modal>
+
+      {/* Edit Product Rate Modal */}
+      <Modal open={Boolean(rateProd)} onClose={() => !saving && setRateProd(null)} title={rateProd ? `Rate: ${rateProd.name}` : 'Edit Rate'}>
+        {rateProd && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (saving) return;
+              setSaving(true);
+              try {
+                await api.patch(`/products/${rateProd.id}/`, {
+                  default_selling_price: Number(rateSell || 0),
+                  purchase_price: Number(rateCost || 0),
+                });
+                clearCache('stock_summary');
+                clearCache('products_list');
+                clearCache('sync_products');
+                clearCache('today_summary');
+                notify('Product rate updated');
+                setRateProd(null);
+                load();
+              } catch (err) {
+                notify(extractErrorMessage(err), 'error');
+              } finally {
+                setSaving(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <div>
+              <label className="label">Default Selling Price (₹)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                required
+                autoFocus
+                className="input py-3 text-xl font-bold"
+                value={rateSell}
+                onChange={(e) => setRateSell(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label">Purchase Cost (₹)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                required
+                className="input py-3 text-base"
+                value={rateCost}
+                onChange={(e) => setRateCost(e.target.value)}
+              />
+            </div>
+            <button type="submit" disabled={saving} className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-50">
+              {saving ? 'Saving...' : 'Save Rate'}
+            </button>
+          </form>
+        )}
       </Modal>
     </div>
   );
