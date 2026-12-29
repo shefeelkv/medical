@@ -9,7 +9,8 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from django.db.models import F, Sum
+from django.db.models import DecimalField, ExpressionWrapper, F, Sum
+from django.db.models.functions import Abs
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import permissions
@@ -437,11 +438,17 @@ class ProfitLossView(APIView):
             or Decimal('0.00')
         )
 
-        # Cost of delivered goods minus cost of returned goods
-        di_qs = DeliveryItem.objects.filter(
-            delivery__delivery_date__range=[start_d, end_d], delivery__status='COMPLETED'
+        # Cost of delivered goods minus cost of returned goods (SQL SUM instead of Python row loop)
+        cost_expr = ExpressionWrapper(
+            F('unit_cost_snapshot') * F('delivered_base_qty'),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
         )
-        delivered_cogs = sum((di.unit_cost_snapshot * di.delivered_base_qty for di in di_qs), Decimal('0.00'))
+        delivered_cogs = (
+            DeliveryItem.objects.filter(
+                delivery__delivery_date__range=[start_d, end_d], delivery__status='COMPLETED'
+            ).aggregate(t=Sum(cost_expr))['t']
+            or Decimal('0.00')
+        )
 
         return_items_qs = SalesReturnItem.objects.filter(
             sales_return__return_date__range=[start_d, end_d],
@@ -467,19 +474,29 @@ class ProfitLossView(APIView):
         tz = timezone.get_current_timezone()
         start_dt = timezone.make_aware(datetime.combine(start_d, dt_time.min), tz)
         end_dt = timezone.make_aware(datetime.combine(end_d + timedelta(days=1), dt_time.min), tz)
-        dmg_txns = InventoryTransaction.objects.filter(
-            transaction_type='DAMAGED',
-            created_at__gte=start_dt,
-            created_at__lt=end_dt,
+        dmg_expr = ExpressionWrapper(
+            Abs(F('quantity_change')) * F('unit_cost'),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
         )
-        damaged_cost = sum((abs(t.quantity_change) * t.unit_cost for t in dmg_txns), Decimal('0.00'))
+        damaged_cost = (
+            InventoryTransaction.objects.filter(
+                transaction_type='DAMAGED',
+                created_at__gte=start_dt,
+                created_at__lt=end_dt,
+            ).aggregate(t=Sum(dmg_expr))['t']
+            or Decimal('0.00')
+        )
         damaged_cost += non_restocked_cost
 
-        # Expenses breakdown
-        exp_qs = Expense.objects.filter(expense_date__range=[start_d, end_d])
-        exp_fuel = exp_qs.filter(category='FUEL').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        exp_salary = exp_qs.filter(category='SALARY').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        exp_other = exp_qs.filter(category='OTHER').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+        # Expenses breakdown (single GROUP BY query instead of 3 separate queries)
+        exp_map = dict(
+            Expense.objects.filter(expense_date__range=[start_d, end_d])
+            .values_list('category')
+            .annotate(t=Sum('amount'))
+        )
+        exp_fuel = exp_map.get('FUEL') or Decimal('0.00')
+        exp_salary = exp_map.get('SALARY') or Decimal('0.00')
+        exp_other = exp_map.get('OTHER') or Decimal('0.00')
         total_expenses = exp_fuel + exp_salary + exp_other
 
         net_profit = delivered_sales - returns_total - cogs - damaged_cost - total_expenses

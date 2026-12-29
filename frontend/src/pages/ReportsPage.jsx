@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
+import { readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { todayISO } from '../lib/format';
 import { PageHeader, SkeletonRows } from '../components/UI';
@@ -30,17 +31,25 @@ export default function ReportsPage() {
     return d.toISOString().slice(0, 10);
   });
   const [endDate, setEndDate] = useState(todayISO());
-  const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(() => readCache(`report:shop_sales:${startDate}:${endDate}`));
+  const [loading, setLoading] = useState(() => !readCache(`report:shop_sales:${startDate}:${endDate}`));
   const [exporting, setExporting] = useState('');
 
   const load = async () => {
-    setLoading(true);
+    const key = `report:${reportType}:${startDate}:${endDate}`;
+    const cached = readCache(key);
+    if (cached) {
+      setResult(cached);
+      setLoading(false);
+    } else if (!result) {
+      setLoading(true);
+    }
     try {
       const { data } = await api.get(`/reports/${reportType}/?start_date=${startDate}&end_date=${endDate}`);
       setResult(data);
+      writeCache(key, data);
     } catch (err) {
-      notify(extractErrorMessage(err), 'error');
+      if (!cached) notify(extractErrorMessage(err), 'error');
     } finally {
       setLoading(false);
     }

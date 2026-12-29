@@ -29,8 +29,7 @@ export default function ProfitLossPage() {
     if (cached) {
       setData(cached);
       setLoading(false);
-    } else {
-      setData(null);
+    } else if (!data) {
       setLoading(true);
     }
     const url =
@@ -42,9 +41,12 @@ export default function ProfitLossPage() {
       .then((res) => {
         setData(res.data);
         writeCache(cacheKey, res.data);
+        if (period === 'month' && !readCache('pnl:today')) {
+          api.get('/reports/profit-loss/?period=today').then((r) => writeCache('pnl:today', r.data)).catch(() => {});
+        }
       })
       .catch((err) => {
-        if (!cached) setError(extractErrorMessage(err));
+        if (!cached && !data) setError(extractErrorMessage(err));
       })
       .finally(() => setLoading(false));
   };
