@@ -3,10 +3,38 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, AlertTriangle, Clock, Search, PackagePlus, Pencil } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
+import { getCache, saveCache } from '../lib/offlineDb';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, Modal, SkeletonRows } from '../components/UI';
+
+function readInitialSummary() {
+  const cached = readCache('stock_summary');
+  if (cached) return cached;
+  const syncProds = readCache('sync_products');
+  if (Array.isArray(syncProds) && syncProds.length > 0) {
+    let owned = 0;
+    let cons = 0;
+    let pend = 0;
+    let low = 0;
+    for (const p of syncProds) {
+      owned += Number(p.owned_stock || 0);
+      cons += Number(p.consignment_stock || 0);
+      pend += Number(p.pending_qty || 0);
+      if (p.is_low_stock) low += 1;
+    }
+    return {
+      total_owned_units: owned,
+      total_consignment_units: cons,
+      total_pending_units: pend,
+      low_stock_count: low,
+      near_expiry_count: 0,
+      products: syncProds,
+    };
+  }
+  return null;
+}
 
 export default function SimpleStockPage() {
   const [searchParams] = useSearchParams();
@@ -22,14 +50,14 @@ export default function SimpleStockPage() {
     return d.toISOString().slice(0, 10);
   });
   const [sumEnd, setSumEnd] = useState(todayISO());
-  const [summary, setSummary] = useState(() => readCache('stock_summary'));
+  const [summary, setSummary] = useState(() => readInitialSummary());
   const [batches, setBatches] = useState(() => readCache('stock_batches') || []);
   const [ownershipFilter, setOwnershipFilter] = useState('');
   const [wholesale, setWholesale] = useState(() => readCache('stock_wholesale') || []);
   const [consignments, setConsignments] = useState(() => readCache('stock_consignments') || []);
   const [suppliers, setSuppliers] = useState(() => readCache('stock_suppliers') || []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(() => !readCache('stock_summary'));
+  const [loading, setLoading] = useState(() => !readInitialSummary());
 
   // Quick Add Stock modal
   const [addProd, setAddProd] = useState(null);
@@ -66,36 +94,57 @@ export default function SimpleStockPage() {
     writeCache('stock_date_summary', dsRes.data);
   };
 
-  const load = async () => {
-    if (!summary) setLoading(true);
-    try {
-      const [sumRes, bRes, wRes, cRes, sRes, dsRes] = await Promise.all([
-        api.get('/inventory/batches/summary/'),
-        api.get('/inventory/batches/?page_size=500&in_stock=1'),
+  const loadSecondaryTabs = async (targetTab) => {
+    if (targetTab === 'batches') {
+      const bRes = await api.get('/inventory/batches/?page_size=500&in_stock=1');
+      const bList = bRes.data.results || bRes.data;
+      setBatches(bList);
+      writeCache('stock_batches', bList);
+    } else if (targetTab === 'purchases') {
+      const [wRes, cRes, sRes] = await Promise.all([
         api.get('/purchases/wholesale/?page_size=50'),
         api.get('/purchases/consignments/?page_size=50'),
         api.get('/purchases/suppliers/?page_size=100'),
-        api.get(`/inventory/batches/date_summary/?start_date=${sumStart}&end_date=${sumEnd}`),
       ]);
-      const bList = bRes.data.results || bRes.data;
       const wList = wRes.data.results || wRes.data;
       const cList = cRes.data.results || cRes.data;
       const sList = sRes.data.results || sRes.data;
-      setSummary(sumRes.data);
-      setBatches(bList);
       setWholesale(wList);
       setConsignments(cList);
       setSuppliers(sList);
-      setDateSummary(dsRes.data);
-      writeCache('stock_summary', sumRes.data);
-      writeCache('stock_batches', bList);
       writeCache('stock_wholesale', wList);
       writeCache('stock_consignments', cList);
       writeCache('stock_suppliers', sList);
-      writeCache('stock_date_summary', dsRes.data);
+    } else if (targetTab === 'summary') {
+      await loadDateSummary(sumStart, sumEnd);
+    }
+  };
+
+  const load = async () => {
+    if (!summary) {
+      setLoading(true);
+      getCache('stock_summary')
+        .then((offlineSum) => {
+          if (offlineSum) {
+            setSummary(offlineSum);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+    }
+    try {
+      const sumRes = await api.get('/inventory/batches/summary/');
+      setSummary(sumRes.data);
+      writeCache('stock_summary', sumRes.data);
+      saveCache('stock_summary', sumRes.data).catch(() => {});
+      if (Array.isArray(sumRes.data?.products)) {
+        writeCache('sync_products', sumRes.data.products);
+      }
     } finally {
       setLoading(false);
     }
+    // Refresh active secondary tab (or batches/suppliers quietly) without blocking Current stock
+    loadSecondaryTabs(tab === 'stock' ? 'batches' : tab).catch(() => {});
   };
 
   const dateMountedRef = useRef(false);
@@ -103,6 +152,12 @@ export default function SimpleStockPage() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (tab !== 'stock') {
+      loadSecondaryTabs(tab).catch(() => {});
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (!dateMountedRef.current) {

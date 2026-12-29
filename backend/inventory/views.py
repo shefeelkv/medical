@@ -160,7 +160,22 @@ class StockBatchViewSet(viewsets.ReadOnlyModelViewSet):
 
         today = timezone.localdate()
         cutoff = today + timedelta(days=60)
-        products = Product.objects.filter(is_active=True).prefetch_related('stock_batches')
+        products = Product.objects.filter(is_active=True).only(
+            'id', 'name', 'sku', 'base_unit', 'box_conversion_qty',
+            'purchase_price', 'default_selling_price', 'min_stock_level',
+        )
+
+        # Single SQL aggregate for owned & consignment stock per product
+        stock_map = {}
+        for sr in (
+            StockBatch.objects.filter(quantity_available__gt=0)
+            .values('product_id', 'ownership_type')
+            .annotate(t=Sum('quantity_available'))
+        ):
+            pid = sr['product_id']
+            if pid not in stock_map:
+                stock_map[pid] = {'OWNED': 0, 'CONSIGNMENT': 0}
+            stock_map[pid][sr['ownership_type']] = int(sr['t'] or 0)
 
         # Pending (ordered but undelivered) quantities per product across open orders
         pending_map = {}
@@ -184,14 +199,9 @@ class StockBatchViewSet(viewsets.ReadOnlyModelViewSet):
         total_consignment_units = 0
         total_pending_units = 0
         for p in products:
-            owned = 0
-            cons = 0
-            for b in p.stock_batches.all():
-                qty = b.quantity_available or 0
-                if b.ownership_type == 'OWNED':
-                    owned += qty
-                elif b.ownership_type == 'CONSIGNMENT':
-                    cons += qty
+            counts = stock_map.get(p.id, {})
+            owned = counts.get('OWNED', 0)
+            cons = counts.get('CONSIGNMENT', 0)
             pend = pending_map.get(p.id, 0)
             total_owned_units += owned
             total_consignment_units += cons
