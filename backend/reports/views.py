@@ -298,28 +298,28 @@ class DashboardView(APIView):
         month_start = today.replace(day=1)
 
         today_sales = (
-            Delivery.objects.filter(delivery_date=today, status='COMPLETED').aggregate(t=Sum('total_delivered_amount'))['t']
+            Delivery.objects.filter(delivery_date=today, status='COMPLETED', order__shop__is_active=True).aggregate(t=Sum('total_delivered_amount'))['t']
             or Decimal('0.00')
         )
         month_sales = (
-            Delivery.objects.filter(delivery_date__gte=month_start, status='COMPLETED').aggregate(t=Sum('total_delivered_amount'))['t']
+            Delivery.objects.filter(delivery_date__gte=month_start, status='COMPLETED', order__shop__is_active=True).aggregate(t=Sum('total_delivered_amount'))['t']
             or Decimal('0.00')
         )
         today_payments = (
-            Payment.objects.filter(payment_date=today, is_reversal=False).aggregate(t=Sum('amount'))['t']
+            Payment.objects.filter(payment_date=today, is_reversal=False, shop__is_active=True).aggregate(t=Sum('amount'))['t']
             or Decimal('0.00')
         )
         month_payments = (
-            Payment.objects.filter(payment_date__gte=month_start, is_reversal=False).aggregate(t=Sum('amount'))['t']
+            Payment.objects.filter(payment_date__gte=month_start, is_reversal=False, shop__is_active=True).aggregate(t=Sum('amount'))['t']
             or Decimal('0.00')
         )
 
-        # Total outstanding credit across ledger
-        ledger_totals = LedgerEntry.objects.aggregate(d=Sum('debit'), c=Sum('credit'))
+        # Total outstanding credit across active shops
+        ledger_totals = LedgerEntry.objects.filter(shop__is_active=True).aggregate(d=Sum('debit'), c=Sum('credit'))
         total_outstanding = (ledger_totals['d'] or Decimal('0.00')) - (ledger_totals['c'] or Decimal('0.00'))
 
-        pending_orders = Order.objects.filter(status__in=['CONFIRMED', 'PENDING_DELIVERY']).count()
-        pending_deliveries = Order.objects.filter(status__in=['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED']).count()
+        pending_orders = Order.objects.filter(status__in=['CONFIRMED', 'PENDING_DELIVERY'], shop__is_active=True).count()
+        pending_deliveries = Order.objects.filter(status__in=['CONFIRMED', 'PENDING_DELIVERY', 'PARTIALLY_DELIVERED'], shop__is_active=True).count()
         total_shops = Shop.objects.filter(is_active=True).count()
         total_products = Product.objects.filter(is_active=True).count()
 
@@ -428,12 +428,19 @@ class ProfitLossView(APIView):
             start_d, end_d = _parse_dates(request, default_days=30)
 
         delivered_sales = (
-            Delivery.objects.filter(delivery_date__range=[start_d, end_d], status='COMPLETED')
+            Delivery.objects.filter(
+                delivery_date__range=[start_d, end_d],
+                status='COMPLETED',
+                order__shop__is_active=True,
+            )
             .aggregate(t=Sum('total_delivered_amount'))['t']
             or Decimal('0.00')
         )
         returns_total = (
-            SalesReturn.objects.filter(return_date__range=[start_d, end_d])
+            SalesReturn.objects.filter(
+                return_date__range=[start_d, end_d],
+                shop__is_active=True,
+            )
             .aggregate(t=Sum('total_amount'))['t']
             or Decimal('0.00')
         )
@@ -445,13 +452,16 @@ class ProfitLossView(APIView):
         )
         delivered_cogs = (
             DeliveryItem.objects.filter(
-                delivery__delivery_date__range=[start_d, end_d], delivery__status='COMPLETED'
+                delivery__delivery_date__range=[start_d, end_d],
+                delivery__status='COMPLETED',
+                delivery__order__shop__is_active=True,
             ).aggregate(t=Sum(cost_expr))['t']
             or Decimal('0.00')
         )
 
         return_items_qs = SalesReturnItem.objects.filter(
             sales_return__return_date__range=[start_d, end_d],
+            sales_return__shop__is_active=True,
         ).select_related('product', 'batch')
 
         returned_cogs = Decimal('0.00')
@@ -501,10 +511,10 @@ class ProfitLossView(APIView):
 
         net_profit = delivered_sales - returns_total - cogs - damaged_cost - total_expenses
 
-        # Cash collected & credit pending shown separately
-        pay_qs = Payment.objects.filter(payment_date__range=[start_d, end_d], is_reversal=False)
+        # Cash collected & credit pending shown separately (active shops)
+        pay_qs = Payment.objects.filter(payment_date__range=[start_d, end_d], is_reversal=False, shop__is_active=True)
         cash_collected = pay_qs.aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        ledger_totals = LedgerEntry.objects.aggregate(d=Sum('debit'), c=Sum('credit'))
+        ledger_totals = LedgerEntry.objects.filter(shop__is_active=True).aggregate(d=Sum('debit'), c=Sum('credit'))
         credit_pending = (ledger_totals['d'] or Decimal('0.00')) - (ledger_totals['c'] or Decimal('0.00'))
 
         return Response(
