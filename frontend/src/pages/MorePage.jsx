@@ -21,6 +21,7 @@ import {
   Trash2,
   Search,
   Printer,
+  Globe,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { removeCacheKey, saveCache } from '../lib/offlineDb';
@@ -278,6 +279,7 @@ export default function MorePage() {
     { to: '/reports', label: 'Reports & Export', sub: 'Excel & PDF', icon: BarChart3, accent: 'text-brand-800 bg-brand-50' },
     { to: '/routes', label: 'Routes', sub: canSell ? 'Shop visit order' : 'View shop visit order', icon: RouteIcon, accent: 'text-brand-800 bg-brand-50' },
     { to: '/products', label: 'Products & Prices', sub: isAdmin ? 'Add, edit, delete' : 'View catalog & prices', icon: Package, accent: 'text-brand-800 bg-brand-50' },
+    { to: '/catalog-preview', label: 'Catalog Website', sub: 'Marked for future · Hook ready', icon: Globe, accent: 'text-gold-700 bg-gold-50' },
     ...(isAdmin ? [{ to: '/settings', label: 'Staff, GST & Backups', sub: 'Roles & cloud status', icon: ShieldCheck, accent: 'text-slate-700 bg-slate-100' }] : []),
   ];
 

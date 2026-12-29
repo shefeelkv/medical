@@ -16,6 +16,7 @@ import ReportsPage from './pages/ReportsPage';
 import RoutesPage from './pages/RoutesPage';
 import ProductsPage from './pages/ProductsPage';
 import SettingsPage from './pages/SettingsPage';
+import CatalogPreviewPage from './pages/CatalogPreviewPage';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="routes" element={<RoutesPage />} />
         <Route path="products" element={<ProductsPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="catalog-preview" element={<CatalogPreviewPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
