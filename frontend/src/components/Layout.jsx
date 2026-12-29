@@ -157,7 +157,7 @@ export default function Layout() {
         <div className="border-t border-slate-100 p-4">
           {(!online || queueCount > 0) && (
             <button
-              onClick={syncOffline}
+              onClick={() => syncOffline(true)}
               disabled={syncing || !online}
               className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800"
             >
@@ -187,7 +187,7 @@ export default function Layout() {
           <div className="flex items-center gap-2">
             {(!online || queueCount > 0) && (
               <button
-                onClick={syncOffline}
+                onClick={() => syncOffline(true)}
                 disabled={syncing || !online}
                 className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800"
               >

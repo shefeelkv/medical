@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Fuel, Users, Wallet } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
-import { readCache, writeCache } from '../lib/swrCache';
+import { clearCache, readCache, writeCache } from '../lib/swrCache';
 import { useToast } from '../context/ToastContext';
 import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Modal, SkeletonRows } from '../components/UI';
@@ -47,6 +47,8 @@ export default function ExpensesPage() {
     setSaving(true);
     try {
       await api.post('/finance/expenses/', { ...form, amount: Number(form.amount) });
+      clearCache('pnl');
+      clearCache('today_summary');
       notify('Expense saved');
       setShowAdd(false);
       setForm({ category: 'FUEL', amount: '', expense_date: todayISO(), notes: '' });

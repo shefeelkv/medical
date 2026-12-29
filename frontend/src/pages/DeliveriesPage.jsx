@@ -70,8 +70,15 @@ export default function DeliveriesPage() {
     const initial = {};
     for (const item of order.items || []) {
       const pend = Number(item.base_quantity_pending || 0);
-      const avail = stockLookup[Number(item.product)];
-      initial[item.id] = avail === undefined ? pend : Math.min(pend, Math.max(0, avail));
+      const pid = Number(item.product);
+      const avail = stockLookup[pid];
+      if (avail === undefined) {
+        initial[item.id] = pend;
+      } else {
+        const alloc = Math.min(pend, Math.max(0, avail));
+        initial[item.id] = alloc;
+        stockLookup[pid] = Math.max(0, avail - alloc);
+      }
     }
     setQtyMap(initial);
     setNotes('');

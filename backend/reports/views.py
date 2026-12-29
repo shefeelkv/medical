@@ -260,12 +260,31 @@ def _build_report_data(report_type: str, start_d: date, end_d: date):
             by_product[key]['qty'] += di.delivered_base_qty
             by_product[key]['revenue'] += di.line_total
             by_product[key]['cost'] += di.unit_cost_snapshot * di.delivered_base_qty
-        headers = ['Product', 'SKU', 'Qty Sold', 'Revenue (₹)', 'Cost (₹)', 'Gross Profit (₹)']
+
+        ret_qs = SalesReturnItem.objects.filter(
+            sales_return__return_date__range=[start_d, end_d]
+        ).select_related('product', 'batch')
+        for r in ret_qs:
+            p = r.product
+            key = p.id
+            if key not in by_product:
+                by_product[key] = {'name': p.name, 'sku': p.sku, 'qty': 0, 'revenue': Decimal('0.00'), 'cost': Decimal('0.00')}
+            by_product[key]['qty'] -= r.base_quantity
+            by_product[key]['revenue'] -= r.line_total
+            if r.restock:
+                unit_cost = (
+                    r.batch.unit_cost
+                    if (r.batch_id and r.batch and r.batch.unit_cost is not None)
+                    else p.purchase_price
+                )
+                by_product[key]['cost'] -= unit_cost * r.base_quantity
+
+        headers = ['Product', 'SKU', 'Net Qty', 'Net Revenue (₹)', 'Net Cost (₹)', 'Net Profit (₹)']
         rows = [
             [v['name'], v['sku'], v['qty'], float(v['revenue']), float(v['cost']), float(v['revenue'] - v['cost'])]
             for v in sorted(by_product.values(), key=lambda x: x['revenue'] - x['cost'], reverse=True)
         ]
-        return 'Profit Report (Actual Recorded Costs)', headers, rows
+        return 'Profit Report (Net of Returns)', headers, rows
 
     return 'Sales Report', ['Message'], [['Unknown report type']]
 

@@ -137,7 +137,7 @@ export default function TodayPage() {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [isAdmin]);
 
   const shops = summary?.shops || [];
   const total = summary?.total_shops ?? 0;

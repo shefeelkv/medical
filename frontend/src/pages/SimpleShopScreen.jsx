@@ -443,6 +443,8 @@ export default function SimpleShopScreen() {
       clearCache('stock_summary');
       clearCache('deliveries_pending');
       clearCache('sync_shop_prices');
+      clearCache('day_close');
+      clearCache('pnl');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
       notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
@@ -462,12 +464,16 @@ export default function SimpleShopScreen() {
   }, [products]);
 
   const openDeliverPending = (order) => {
+    const remaining = { ...productStockMap };
     const init = {};
     for (const item of order.items || []) {
       const pend = Number(item.base_quantity_pending || 0);
       if (pend <= 0) continue;
-      const avail = productStockMap[Number(item.product)] ?? 0;
-      init[item.id] = Math.min(pend, Math.max(0, avail));
+      const pid = Number(item.product);
+      const avail = remaining[pid] ?? 0;
+      const alloc = Math.min(pend, Math.max(0, avail));
+      init[item.id] = alloc;
+      remaining[pid] = Math.max(0, avail - alloc);
     }
     setDeliverQtyMap(init);
     setDeliverPayAmount('');
@@ -578,6 +584,8 @@ export default function SimpleShopScreen() {
       clearCache('today_summary');
       clearCache('stock_summary');
       clearCache('deliveries_pending');
+      clearCache('day_close');
+      clearCache('pnl');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
       notify(`Delivery ${delRes.delivery_number} save ആയി`);
@@ -681,6 +689,8 @@ export default function SimpleShopScreen() {
       clearCache(`shop_history:${id}`);
       clearCache('shops_list');
       clearCache('today_summary');
+      clearCache('day_close');
+      clearCache('pnl');
       setShowPayModal(false);
       setPayForm({ amount: '', method: 'CASH', notes: '' });
       setSavedBill(receiptBill);
@@ -704,6 +714,8 @@ export default function SimpleShopScreen() {
       clearCache('today_summary');
       clearCache('stock_summary');
       clearCache('deliveries_pending');
+      clearCache('day_close');
+      clearCache('pnl');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
       openHistory();
