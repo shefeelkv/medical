@@ -202,12 +202,24 @@ def _build_report_data(report_type: str, start_d: date, end_d: date):
         return 'Payment Collection Report', headers, rows
 
     if report_type == 'stock':
-        products = Product.objects.filter(is_active=True).select_related('category').prefetch_related('stock_batches')
+        products = Product.objects.filter(is_active=True).select_related('category')
+        stock_rows = (
+            StockBatch.objects.filter(quantity_available__gt=0)
+            .values('product_id', 'ownership_type')
+            .annotate(t=Sum('quantity_available'))
+        )
+        stock_map = {}
+        for sr in stock_rows:
+            pid = sr['product_id']
+            if pid not in stock_map:
+                stock_map[pid] = {'OWNED': 0, 'CONSIGNMENT': 0}
+            stock_map[pid][sr['ownership_type']] = int(sr['t'] or 0)
         headers = ['SKU', 'Product', 'Category', 'Base Unit', 'Owned Stock', 'Consignment Stock', 'Total Stock', 'Min Level']
         rows = []
         for p in products:
-            owned = p.stock_batches.filter(ownership_type='OWNED').aggregate(t=Sum('quantity_available'))['t'] or 0
-            cons = p.stock_batches.filter(ownership_type='CONSIGNMENT').aggregate(t=Sum('quantity_available'))['t'] or 0
+            counts = stock_map.get(p.id, {})
+            owned = counts.get('OWNED', 0)
+            cons = counts.get('CONSIGNMENT', 0)
             rows.append([p.sku, p.name, p.category.name if p.category else '-', p.base_unit, owned, cons, owned + cons, p.min_stock_level])
         return 'Stock Report', headers, rows
 
@@ -291,11 +303,16 @@ class DashboardView(APIView):
         total_shops = Shop.objects.filter(is_active=True).count()
         total_products = Product.objects.filter(is_active=True).count()
 
-        # Low stock count
-        products = Product.objects.filter(is_active=True).prefetch_related('stock_batches')
+        # Low stock count (single SQL aggregate across active products)
+        stock_totals = dict(
+            StockBatch.objects.filter(quantity_available__gt=0)
+            .values_list('product_id')
+            .annotate(t=Sum('quantity_available'))
+        )
+        products = Product.objects.filter(is_active=True).only('id', 'name', 'sku', 'min_stock_level', 'base_unit')
         low_stock_items = []
         for p in products:
-            avail = p.stock_batches.aggregate(t=Sum('quantity_available'))['t'] or 0
+            avail = int(stock_totals.get(p.id, 0) or 0)
             if avail <= p.min_stock_level:
                 low_stock_items.append(
                     {'id': p.id, 'name': p.name, 'sku': p.sku, 'available': avail, 'min_stock_level': p.min_stock_level, 'base_unit': p.base_unit}
@@ -321,12 +338,23 @@ class DashboardView(APIView):
             for b in near_expiry_qs[:10]
         ]
 
-        # Last 7 days daily sales series
+        # Last 7 days daily sales series (2 grouped queries instead of 14)
+        week_start = today - timedelta(days=6)
+        sales_by_day = dict(
+            Delivery.objects.filter(delivery_date__range=[week_start, today], status='COMPLETED')
+            .values_list('delivery_date')
+            .annotate(t=Sum('total_delivered_amount'))
+        )
+        payments_by_day = dict(
+            Payment.objects.filter(payment_date__range=[week_start, today], is_reversal=False)
+            .values_list('payment_date')
+            .annotate(t=Sum('amount'))
+        )
         daily_series = []
         for offset in range(6, -1, -1):
             d = today - timedelta(days=offset)
-            s = Delivery.objects.filter(delivery_date=d, status='COMPLETED').aggregate(t=Sum('total_delivered_amount'))['t'] or Decimal('0.00')
-            p = Payment.objects.filter(payment_date=d, is_reversal=False).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+            s = sales_by_day.get(d) or Decimal('0.00')
+            p = payments_by_day.get(d) or Decimal('0.00')
             daily_series.append({'date': d.strftime('%d %b'), 'sales': float(s), 'collections': float(p)})
 
         # Recent ledger transactions

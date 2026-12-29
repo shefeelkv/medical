@@ -2,6 +2,15 @@ name: Migrate Production DB
 
 on:
   workflow_dispatch:
+    inputs:
+      reset_mode:
+        description: 'Optional data reset mode (none | handover_keep_products)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - handover_keep_products
 
 permissions:
   contents: read
@@ -52,4 +61,8 @@ jobs:
           fi
           python manage.py migrate --noinput
           python manage.py ensure_admin
-          python -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); django.setup(); from accounts.models import User; print('Database OK. Total users:', User.objects.count())"
+          if [ "${{ github.event.inputs.reset_mode }}" = "handover_keep_products" ]; then
+            echo "Running handover reset (keeping products, categories, users, and roles)..."
+            python manage.py reset_test_data --confirm --keep-products
+          fi
+          python -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); django.setup(); from accounts.models import User; from products.models import Product; print('Database OK. Users:', User.objects.count(), 'Products:', Product.objects.count())"
