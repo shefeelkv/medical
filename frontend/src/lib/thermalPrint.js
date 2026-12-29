@@ -155,7 +155,7 @@ async function getWritableCharacteristic() {
     return cachedCharacteristic;
   }
   if (!navigator.bluetooth) {
-    throw new Error('ഈ browser-ൽ Direct Bluetooth ലഭ്യമല്ല. താഴെയുള്ള RawBT അല്ലെങ്കിൽ Phone Print ഉപയോഗിക്കാം.');
+    throw new Error('Direct Bluetooth is not available in this browser. Try RawBT or Browser Print below.');
   }
 
   let device = cachedDevice;
@@ -177,7 +177,7 @@ async function getWritableCharacteristic() {
       }
     }
   }
-  throw new Error('Printer write channel കണ്ടെത്താനായില്ല. RawBT അല്ലെങ്കിൽ Phone Print ശ്രമിക്കൂ.');
+  throw new Error('Could not find printer write channel. Please try RawBT or Browser Print.');
 }
 
 export async function printViaBluetoothBle(bill, opts = {}) {

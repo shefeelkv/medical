@@ -146,14 +146,14 @@ export default function SimpleShopsPage() {
           {!visibleShops.length && (
             <div className="card p-8 text-center">
               <p className="text-base font-bold text-slate-800">
-                {search.trim() ? 'Shop കണ്ടെത്താനായില്ല' : 'Shops ഒന്നുമില്ല'}
+                {search.trim() ? 'No matching shops found' : 'No shops yet'}
               </p>
               <p className="mt-1 text-sm text-slate-500">
-                {search.trim() ? 'വേറെ പേര് അല്ലെങ്കിൽ സ്ഥലം തിരയുക.' : 'ആദ്യം ഒരു shop ചേർക്കുക.'}
+                {search.trim() ? 'Try searching a different name or place.' : 'Add your first shop to get started.'}
               </p>
               {!search.trim() && canSell && (
                 <Link to="/more" className="btn-primary mt-4 inline-flex px-6 py-3">
-                  Shop ചേർക്കുക
+                  Add Shop
                 </Link>
               )}
             </div>

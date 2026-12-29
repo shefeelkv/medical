@@ -593,7 +593,7 @@ export default function SimpleStockPage() {
                 <p>No wholesale purchases yet.</p>
                 {(summary?.total_owned_units ?? 0) > 0 && (
                   <p className="mt-1 text-[11px] text-slate-500">
-                    (നിലവിലെ {summary.total_owned_units} Owned stock, Current tab-ലെ Quick Add / Opening Stock വഴി ചേർത്തതാണ്.)
+                    (Current {summary.total_owned_units} owned stock was added via Quick Add / Opening Stock in Current tab.)
                   </p>
                 )}
               </div>

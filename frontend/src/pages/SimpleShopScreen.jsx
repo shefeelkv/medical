@@ -421,7 +421,7 @@ export default function SimpleShopScreen() {
         });
         setCart({});
         setStep(1);
-        notify('Order save ആയി (Offline)', 'info');
+        notify('Order saved (Offline)', 'info');
         return;
       }
 
@@ -447,7 +447,7 @@ export default function SimpleShopScreen() {
       clearCache('pnl');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
-      notify(orderOnly ? 'Order save ആയി (Pending delivery)' : 'Order & delivery save ആയി');
+      notify(orderOnly ? 'Order saved (Pending delivery)' : 'Order & delivery saved');
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -499,7 +499,7 @@ export default function SimpleShopScreen() {
       .filter((x) => x.qty > 0);
 
     if (!itemsToSend.length) {
-      notify('കുറഞ്ഞത് 1 quantity എങ്കിലും delivery നൽകുക', 'error');
+      notify('Enter at least 1 quantity to deliver', 'error');
       return;
     }
 
@@ -561,7 +561,7 @@ export default function SimpleShopScreen() {
         .filter(Boolean);
 
       setSavedBill({
-        title: `Delivery save ആയി (${delRes.delivery_number})`,
+        title: `Delivery saved (${delRes.delivery_number})`, 
         shop_name: shop.name,
         shop_phone: shop.phone,
         date: delDate,
@@ -588,7 +588,7 @@ export default function SimpleShopScreen() {
       clearCache('pnl');
       clearCache(`pending_orders:${id}`);
       clearCache(`shop_history:${id}`);
-      notify(`Delivery ${delRes.delivery_number} save ആയി`);
+      notify(`Delivery ${delRes.delivery_number} saved`);
       load();
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -608,7 +608,7 @@ export default function SimpleShopScreen() {
       a.download = `${receipt ? 'receipt' : 'bill'}_${shop.name.replace(/\s+/g, '_')}_${bill.date}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
-      notify('PDF download ആയി');
+      notify('PDF downloaded');
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
     } finally {
@@ -685,7 +685,7 @@ export default function SimpleShopScreen() {
         amount_received: payAmt,
         new_balance: prevBal - payAmt,
       };
-      notify('Payment save ആയി · Receipt ready');
+      notify('Payment saved · Receipt ready');
       clearCache(`shop_history:${id}`);
       clearCache('shops_list');
       clearCache('today_summary');
@@ -763,7 +763,7 @@ export default function SimpleShopScreen() {
           restock: retForm.condition === 'GOOD',
         }],
       });
-      notify('Return save ആയി');
+      notify('Return saved');
       clearCache('shops_list');
       clearCache('today_summary');
       clearCache('stock_summary');
@@ -787,7 +787,7 @@ export default function SimpleShopScreen() {
         reminder_days: Number(remDays || 26),
         next_visit_date: remDate || null,
       });
-      notify('Reminder save ആയി');
+      notify('Reminder saved');
       clearCache('shops_list');
       clearCache('today_summary');
       setShowReminderModal(false);
@@ -828,7 +828,7 @@ export default function SimpleShopScreen() {
     <div className={step === 1 && itemCount > 0 ? 'space-y-3 pb-24' : 'space-y-3 pb-8'}>
       {!isOnline && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
-          Offline Mode — ഇപ്പോൾ എടുക്കുന്ന ഓർഡറുകൾ ഫോണിൽ സേവ് ആകും, ഇന്റർനെറ്റ് വരുമ്പോൾ തനിയെ Sync ആകും.
+          Offline Mode — Orders taken now are saved on your phone and will sync automatically when online.
         </div>
       )}
       {/* Header with subtle More button for rare actions */}
@@ -854,7 +854,7 @@ export default function SimpleShopScreen() {
           <p className={`text-xs font-medium ${oldBalance < 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
             {oldBalance < 0
               ? `Advance: ${money(Math.abs(oldBalance))}`
-              : `പഴയ ബാക്കി: ${money(oldBalance)}`}
+              : `Prev Balance: ${money(oldBalance)}`}
           </p>
         </div>
         {shop.phone && (
@@ -893,7 +893,7 @@ export default function SimpleShopScreen() {
                 type="button"
                 onClick={() => {
                   const msg = encodeURIComponent(
-                    `Namaskaram ${shop.name},\n\nMY SYNERGY-ലേക്കുള്ള നിലവിലെ ബാക്കി തുക: *${money(oldBalance)}*.\nദയവായി സൗകര്യപ്രദമായ സമയത്ത് പേയ്‌മെന്റ് ചെയ്യുക. നന്ദി!`
+                    `Hello ${shop.name},\n\nYour current pending balance with MY SYNERGY is *${money(oldBalance)}*.\nPlease arrange payment at your convenience. Thank you!`
                   );
                   const phone = String(shop.phone || '').replace(/\D/g, '');
                   const waPhone = phone.length === 10 ? `91${phone}` : phone;
@@ -961,7 +961,7 @@ export default function SimpleShopScreen() {
                   </span>
                 </div>
                 <span className="text-[11px] font-medium text-amber-800">
-                  നിലവിലെ Orders
+                  Current Orders
                 </span>
               </div>
               <div className="divide-y divide-amber-200/60">
@@ -1020,7 +1020,7 @@ export default function SimpleShopScreen() {
           {/* New Order Header when pending orders exist */}
           {pendingOrders.length > 0 && (
             <p className="pt-1 text-xs font-bold uppercase tracking-wide text-slate-500">
-              New Order · പുതിയ Order ചേർക്കുക
+              New Order
             </p>
           )}
 
@@ -1029,7 +1029,7 @@ export default function SimpleShopScreen() {
             <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
             <input
               className="input py-2.5 pl-10 text-base"
-              placeholder="Product തിരയുക..."
+              placeholder="Search product..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -1037,9 +1037,9 @@ export default function SimpleShopScreen() {
 
           {!products.length ? (
             <div className="card p-8 text-center">
-              <p className="text-base font-bold text-slate-800">Products ഒന്നുമില്ല</p>
-              <p className="mt-1 text-sm text-slate-500">ആദ്യം Stock / Products ചേർക്കുക.</p>
-              <Link to="/stock" className="btn-primary mt-4 px-6 py-3">Stock ചേർക്കുക</Link>
+              <p className="text-base font-bold text-slate-800">No products yet</p>
+              <p className="mt-1 text-sm text-slate-500">Add Stock / Products first.</p>
+              <Link to="/stock" className="btn-primary mt-4 px-6 py-3">Add Stock</Link>
             </div>
           ) : (
             <div className="card divide-y divide-slate-100 overflow-hidden">
@@ -1150,7 +1150,7 @@ export default function SimpleShopScreen() {
             <div className="card p-6 text-center">
               <p className="text-sm font-bold text-slate-800">No pending deliveries</p>
               <p className="mt-1 text-xs text-slate-500">
-                ഈ shop-ലേക്ക് delivery ചെയ്യാനുള്ള pending orders ഒന്നുമില്ല.
+                No pending orders to deliver for this shop.
               </p>
             </div>
           ) : null}
@@ -1178,7 +1178,7 @@ export default function SimpleShopScreen() {
 
                   <div className="flex items-center justify-between">
                     <div className="text-xs font-semibold">
-                      <span className="text-brand-800">കൊടുത്തത്</span>
+                      <span className="text-brand-800">Delivered</span>
                       {pendQty > 0 && (
                         <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">
                           Pending: {pendQty}
@@ -1221,17 +1221,17 @@ export default function SimpleShopScreen() {
 
           <div className="card space-y-2 p-4 text-sm">
             <div className="flex justify-between text-slate-600">
-              <span>{oldBalance < 0 ? 'Previous Advance' : 'പഴയ ബാക്കി'}</span>
+              <span>{oldBalance < 0 ? 'Previous Advance' : 'Prev Balance'}</span>
               <span className={`font-semibold ${oldBalance < 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
                 {money(Math.abs(oldBalance))}
               </span>
             </div>
             <div className="flex justify-between text-slate-600">
-              <span>Bill തുക</span>
+              <span>Bill Total</span>
               <span className="font-semibold text-brand-800">+ {money(deliveredTotal)}</span>
             </div>
             <div className="flex justify-between border-t border-gold-200 pt-2 text-base font-bold">
-              <span className="text-brand-900">{totalDue < 0 ? 'Advance Balance' : 'ആകെ ബാക്കി'}</span>
+              <span className="text-brand-900">{totalDue < 0 ? 'Advance Balance' : 'Total Due'}</span>
               <span className={totalDue < 0 ? 'text-emerald-700' : 'text-brand-900'}>
                 {money(Math.abs(totalDue))}
               </span>
@@ -1262,7 +1262,7 @@ export default function SimpleShopScreen() {
               type="number"
               inputMode="decimal"
               min="0"
-              placeholder="കിട്ടിയ തുക"
+              placeholder="Amount received"
               className="input py-3 text-xl font-bold"
               value={amountReceived}
               onChange={(e) => setAmountReceived(e.target.value)}
@@ -1278,7 +1278,7 @@ export default function SimpleShopScreen() {
             </div>
 
             <div className="flex justify-between border-t border-slate-100 pt-3 text-lg font-bold">
-              <span className="text-brand-900">{remainingBalance < 0 ? 'Advance Balance' : 'ബാക്കി തുക'}</span>
+              <span className="text-brand-900">{remainingBalance < 0 ? 'Advance Balance' : 'Balance Due'}</span>
               <span className={remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}>
                 {money(Math.abs(remainingBalance))}
                 {remainingBalance === 0 ? ' (Cleared)' : ''}
@@ -1294,7 +1294,7 @@ export default function SimpleShopScreen() {
               onClick={() => submitBill(true)}
               className="btn-gold w-full py-3.5 text-base font-bold disabled:opacity-60"
             >
-              {savingMode === 'order' ? 'Saving...' : 'Save Order Only (പിന്നീട് കൊടുക്കാൻ)'}
+              {savingMode === 'order' ? 'Saving...' : 'Save Order Only (Deliver Later)'}
             </button>
 
             <button
@@ -1303,7 +1303,7 @@ export default function SimpleShopScreen() {
               onClick={() => submitBill(false)}
               className="btn-primary w-full py-3.5 text-base font-bold disabled:opacity-60"
             >
-              {savingMode === 'deliver' ? 'Saving...' : 'Deliver Now & Save (ഇപ്പോൾ കൊടുക്കുക)'}
+              {savingMode === 'deliver' ? 'Saving...' : 'Deliver Now & Save'}
             </button>
           </div>
         </div>
@@ -1548,7 +1548,7 @@ export default function SimpleShopScreen() {
               </button>
             ) : (
               <Link to="/" className="btn-primary w-full py-3.5 text-base font-bold">
-                Today-ലേക്ക് മടങ്ങുക
+                Back to Today
               </Link>
             )}
           </div>
@@ -1560,7 +1560,7 @@ export default function SimpleShopScreen() {
         {savedBill && (
           <div className="space-y-2.5">
             <p className="text-xs text-slate-500">
-              നിങ്ങളുടെ Bluetooth / Portable Thermal Printer (58mm) തിരഞ്ഞെടുക്കുക:
+              Select your Bluetooth / Portable Thermal Printer (58mm):
             </p>
             <button
               type="button"
@@ -1614,7 +1614,7 @@ export default function SimpleShopScreen() {
             onClick={() => { setShowMoreMenu(false); setShowReturnModal(true); }}
             className="btn-secondary w-full justify-start py-3.5 text-sm font-bold"
           >
-            Return ചേർക്കുക
+            Record Return
           </button>
           <button
             type="button"
@@ -1625,7 +1625,7 @@ export default function SimpleShopScreen() {
           </button>
           {products.length > 0 && (
             <div className="border-t border-slate-100 pt-2">
-              <p className="mb-1.5 text-xs font-bold text-slate-500">ഈ shop-ന്റെ വില മാറ്റുക (Price Edit)</p>
+              <p className="mb-1.5 text-xs font-bold text-slate-500">Edit price for this shop</p>
               <select
                 className="input py-2.5 text-sm"
                 defaultValue=""
@@ -1714,7 +1714,7 @@ export default function SimpleShopScreen() {
       <Modal
         open={Boolean(priceTarget)}
         onClose={() => setPriceTarget(null)}
-        title={priceTarget ? `വില: ${priceTarget.product.name}` : 'Edit Price'}
+        title={priceTarget ? `Price: ${priceTarget.product.name}` : 'Edit Price'}
       >
         {priceTarget && (
           <form
@@ -1760,7 +1760,7 @@ export default function SimpleShopScreen() {
                 onChange={(e) => setPriceTarget({ ...priceTarget, saveForShop: e.target.checked })}
                 className="h-4 w-4 rounded border-slate-300 text-brand-700"
               />
-              <span>ഈ കടയ്ക്ക് സ്ഥിരം റേറ്റ് ആക്കുക (Save for this shop)</span>
+              <span>Save as permanent rate for this shop</span>
             </label>
             <button type="submit" className="btn-primary w-full py-3.5 text-base font-bold">
               Save Price
@@ -1770,13 +1770,13 @@ export default function SimpleShopScreen() {
       </Modal>
 
       {/* Return Modal with Condition: Good / Damaged / Expired */}
-      <Modal open={showReturnModal} onClose={() => !saving && setShowReturnModal(false)} title="Return ചേർക്കുക">
+      <Modal open={showReturnModal} onClose={() => !saving && setShowReturnModal(false)} title="Record Return">
         <form onSubmit={saveReturn} className="space-y-3">
           {returnLoading ? (
             <p className="py-4 text-center text-xs text-slate-500">Loading sold items...</p>
           ) : returnSoldItems.length === 0 ? (
             <p className="rounded-xl bg-amber-50 p-3 text-center text-xs font-semibold text-amber-800">
-              ഈ shop-ലേക്ക് ഇതുവരെ sale / delivery നടന്നിട്ടില്ല.
+              No sales or deliveries recorded for this shop yet.
             </p>
           ) : (
             <>
@@ -1850,10 +1850,10 @@ export default function SimpleShopScreen() {
           >
             <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
               {oldBalance > 0
-                ? 'പഴയ ബാക്കി · Old Balance'
+                ? 'Old Balance'
                 : oldBalance < 0
                   ? 'Advance Balance'
-                  : 'ബാക്കി ഒന്നുമില്ല · Balance'}
+                  : 'Balance'}
             </p>
             <p
               className={`mt-0.5 text-2xl font-bold ${
@@ -1896,7 +1896,7 @@ export default function SimpleShopScreen() {
           {Number(payForm.amount) > 0 && (() => {
             const nextBal = formatBalanceText(
               oldBalance - Number(payForm.amount),
-              'പുതിയ ബാക്കി',
+              'New Balance',
               'Advance Balance'
             );
             return (
@@ -2025,7 +2025,7 @@ export default function SimpleShopScreen() {
       </Modal>
 
       {/* Reminder Modal */}
-      <Modal open={showReminderModal} onClose={() => !saving && setShowReminderModal(false)} title="അടുത്ത visit reminder">
+      <Modal open={showReminderModal} onClose={() => !saving && setShowReminderModal(false)} title="Next Visit Reminder">
         <form onSubmit={saveReminder} className="space-y-4">
           <div className="grid grid-cols-5 gap-1.5">
             {['1', '7', '14', '26', '30'].map((d) => (
@@ -2059,7 +2059,7 @@ export default function SimpleShopScreen() {
         {deliverOrder && (
           <div className="space-y-3">
             <p className="text-xs text-slate-500">
-              Order date: {formatDate(deliverOrder.order_date)} · കൊടുത്ത എണ്ണം മാത്രം stock-ൽ നിന്ന് കുറയും, balance-ൽ കേറും.
+              Order date: {formatDate(deliverOrder.order_date)} · Only delivered quantity will be deducted from stock and added to balance.
             </p>
 
             <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
@@ -2086,7 +2086,7 @@ export default function SimpleShopScreen() {
                         <p className="shrink-0 text-sm font-bold text-brand-800">{money(lineAmt)}</p>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-brand-800">ഇന്ന് കൊടുക്കുന്നത്</span>
+                        <span className="text-xs font-semibold text-brand-800">Delivering Today</span>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -2122,8 +2122,8 @@ export default function SimpleShopScreen() {
             </div>
 
             {(() => {
-              const prev = formatBalanceText(oldBalance, 'പഴയ ബാക്കി', 'Previous Advance');
-              const total = formatBalanceText(oldBalance + deliverModalTotal, 'ആകെ ബാക്കി', 'Advance Balance');
+              const prev = formatBalanceText(oldBalance, 'Prev Balance', 'Previous Advance');
+              const total = formatBalanceText(oldBalance + deliverModalTotal, 'Total Due', 'Advance Balance');
               return (
                 <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs">
                   <div className="flex justify-between text-slate-600">
@@ -2131,7 +2131,7 @@ export default function SimpleShopScreen() {
                     <span className={`font-semibold ${prev.isAdvance ? 'text-emerald-700' : 'text-slate-900'}`}>{prev.value}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>ഈ Delivery തുക</span>
+                    <span>This Delivery Total</span>
                     <span className="font-semibold text-brand-800">+ {money(deliverModalTotal)}</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-1 text-sm font-bold">
@@ -2165,7 +2165,7 @@ export default function SimpleShopScreen() {
                 type="number"
                 inputMode="decimal"
                 min="0"
-                placeholder="കിട്ടിയ തുക (Optional)"
+                placeholder="Amount received (Optional)"
                 className="input py-2.5 text-base font-bold"
                 value={deliverPayAmount}
                 onChange={(e) => setDeliverPayAmount(e.target.value)}

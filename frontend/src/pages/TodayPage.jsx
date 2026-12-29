@@ -224,9 +224,9 @@ export default function TodayPage() {
     (hasShops && (hasProducts && hasStock || visited > 0 || totalBal !== 0));
 
   const setupSteps = [
-    { num: 1, done: hasProducts, label: 'Products ചേർക്കുക', to: '/products', btn: 'Products ചേർക്കുക' },
-    { num: 2, done: hasStock, label: 'Stock ചേർക്കുക', to: '/stock', btn: 'Stock ചേർക്കുക' },
-    { num: 3, done: hasShops, label: 'Shops ചേർക്കുക (route & balance)', to: '/more', btn: 'Shop ചേർക്കുക' },
+    { num: 1, done: hasProducts, label: 'Add Products', to: '/products', btn: 'Add Products' },
+    { num: 2, done: hasStock, label: 'Add Stock', to: '/stock', btn: 'Add Stock' },
+    { num: 3, done: hasShops, label: 'Add Shops (route & balance)', to: '/more', btn: 'Add Shop' },
   ];
   const nextSetup = setupSteps.find((st) => !st.done);
 
@@ -241,7 +241,7 @@ export default function TodayPage() {
         : [sid, ...prev.pinnedIds.filter((id) => Number(id) !== sid)];
       return { pinnedIds: nextPinned, orderIds: nextOrder };
     });
-    notify(`${shop.name} മുകളിലേക്ക് മാറ്റി`);
+    notify(`${shop.name} moved to top`);
   };
 
   const unpinShop = (shop) => {
@@ -250,7 +250,7 @@ export default function TodayPage() {
       pinnedIds: prev.pinnedIds.filter((id) => Number(id) !== sid),
       orderIds: prev.orderIds.filter((id) => Number(id) !== sid),
     }));
-    notify(`${shop.name} queue-ൽ നിന്ന് മാറ്റി`);
+    notify(`${shop.name} removed from queue`);
   };
 
   const moveInFrontQueue = (shopId, dir) => {
@@ -270,7 +270,7 @@ export default function TodayPage() {
   const resetQueue = () => {
     updateQueue({ pinnedIds: [], orderIds: [] });
     setReorderMode(false);
-    notify('Custom queue reset ചെയ്തു');
+    notify('Custom queue reset');
   };
 
   // Complete sticky visit task directly from Home page
@@ -312,7 +312,7 @@ export default function TodayPage() {
       });
       clearCache('shops_list');
       clearCache(`shop_detail:${shop.id}`);
-      notify(`${shop.name} കഴിഞ്ഞു · Next: ${shortDate(data.next_due_date)}`);
+      notify(`${shop.name} done · Next: ${shortDate(data.next_due_date)}`);
       load({ silent: true });
     } catch (err) {
       notify(extractErrorMessage(err), 'error');
@@ -340,8 +340,8 @@ export default function TodayPage() {
       });
       notify(
         remDate
-          ? `${remShop.name}: reminder ${shortDate(remDate)}-ന് set ചെയ്തു`
-          : `${remShop.name}: ഓരോ ${daysNum} ദിവസത്തിലും reminder set ചെയ്തു`
+          ? `${remShop.name}: reminder set for ${shortDate(remDate)}`
+          : `${remShop.name}: reminder set every ${daysNum} days`
       );
       setSummary((prev) => {
         if (!prev?.shops) return prev;
@@ -405,12 +405,12 @@ export default function TodayPage() {
       <div className="overflow-hidden rounded-2xl bg-brand-800 p-5 text-white shadow-card">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">ഇന്ന് · Today</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">Today</p>
             <h1 className="mt-0.5 text-2xl font-bold">
               {summary ? (
                 <>
                   {visited} / {total}{' '}
-                  <span className="text-sm font-medium text-brand-200">കഴിഞ്ഞു</span>
+                  <span className="text-sm font-medium text-brand-200">done</span>
                 </>
               ) : (
                 <span className="text-lg text-brand-200">{loadError ? '—' : 'Loading...'}</span>
@@ -419,7 +419,7 @@ export default function TodayPage() {
           </div>
           <div className="text-right">
             <p className="text-xs text-brand-200">
-              {summary && totalBal < 0 ? 'Advance' : 'ബാക്കി · Balance'}
+              {summary && totalBal < 0 ? 'Advance' : 'Balance'}
             </p>
             <p className="mt-0.5 text-xl font-bold text-gold-200">
               {summary ? money(Math.abs(totalBal)) : '—'}
@@ -446,7 +446,7 @@ export default function TodayPage() {
                 {dueCount} due today
               </span>
             ) : (
-              <span className="text-gold-200">എല്ലാം സമയത്ത്</span>
+              <span className="text-gold-200">All on schedule</span>
             )
           ) : null}
         </div>
@@ -518,7 +518,7 @@ export default function TodayPage() {
           to="/stock?low=1"
           className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
         >
-          <span>{stockInfo.low_stock_count} product(s) low stock — ഇപ്പോൾ Stock ചേർക്കാൻ ടാപ്പ് ചെയ്യുക</span>
+          <span>{stockInfo.low_stock_count} product(s) low stock — Tap to add stock</span>
           <ChevronRight className="h-4 w-4 shrink-0" />
         </Link>
       )}
@@ -529,7 +529,7 @@ export default function TodayPage() {
         <div className="card space-y-3 p-8 text-center">
           <AlertCircle className="mx-auto h-8 w-8 text-rose-500" />
           <p className="text-sm font-bold text-slate-900">Could not load today&apos;s data</p>
-          <p className="text-xs text-slate-500">Internet connection check ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.</p>
+          <p className="text-xs text-slate-500">Please check your internet connection and try again.</p>
           <button type="button" onClick={() => load()} className="btn-primary px-5 py-2.5 text-sm">
             Retry
           </button>
@@ -539,7 +539,7 @@ export default function TodayPage() {
           {/* First-time Setup Card (shown until all 3 steps are done) */}
           {isAdmin && !setupDone && (
             <div className="card space-y-3 border-gold-300 bg-gold-50/70 p-4">
-              <p className="text-sm font-bold text-brand-900">തുടങ്ങാം · Quick Setup</p>
+              <p className="text-sm font-bold text-brand-900">Quick Setup</p>
               <div className="space-y-2">
                 {setupSteps.map((st) => (
                   <div key={st.num} className="flex items-center gap-2.5 text-sm">
@@ -567,13 +567,13 @@ export default function TodayPage() {
           {/* Empty state when no shops exist */}
           {!shops.length ? (
             <div className="card p-8 text-center">
-              <p className="text-base font-bold text-slate-800">Shops ഒന്നുമില്ല</p>
+              <p className="text-base font-bold text-slate-800">No shops yet</p>
               <p className="mt-1 text-sm text-slate-500">
-                {canSell ? 'ആദ്യം ഒരു shop ചേർക്കുക.' : 'Admin / Sales ടീം shops ചേർത്താൽ ഇവിടെ കാണാം.'}
+                {canSell ? 'Add your first shop to get started.' : 'Shops added by Admin / Sales will appear here.'}
               </p>
               {canSell && (
                 <Link to="/more" className="btn-primary mt-4 px-6 py-3 text-base">
-                  Shop ചേർക്കുക
+                  Add Shop
                 </Link>
               )}
             </div>
@@ -587,8 +587,8 @@ export default function TodayPage() {
                   </p>
                   <p className="text-[11px] text-slate-500">
                     {reorderMode
-                      ? 'Up / Down അമർത്തി custom order set ചെയ്യാം'
-                      : 'Due ആയവ പൂർത്തിയാകുന്നത് വരെ മുകളിൽ തന്നെ നിൽക്കും'}
+                      ? 'Tap Up / Down to set custom visit order'
+                      : 'Due shops stay at the top until completed'}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -622,7 +622,7 @@ export default function TodayPage() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-xs font-bold uppercase tracking-wider text-gold-600">
-                        അടുത്ത shop · #1
+                        Next Shop · #1
                       </p>
                       {renderDueBadge(nextShop)}
                     </div>
@@ -661,7 +661,7 @@ export default function TodayPage() {
                     </div>
                     <div className="text-right">
                       <p className="text-[11px] text-slate-400">
-                        {Number(nextShop.outstanding_balance || 0) < 0 ? 'Advance' : 'ബാക്കി'}
+                        {Number(nextShop.outstanding_balance || 0) < 0 ? 'Advance' : 'Balance'}
                       </p>
                       <p className={`text-lg font-bold ${nextShop.outstanding_balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
                         {money(Math.abs(Number(nextShop.outstanding_balance || 0)))}
@@ -811,9 +811,9 @@ export default function TodayPage() {
               {frontQueue.length === 0 && (
                 <div className="card border-emerald-200 bg-emerald-50/50 p-5 text-center">
                   <CheckCircle2 className="mx-auto mb-1.5 h-7 w-7 text-emerald-600" />
-                  <p className="text-sm font-bold text-emerald-900">ഇന്നത്തെ visit എല്ലാം കഴിഞ്ഞു!</p>
+                  <p className="text-sm font-bold text-emerald-900">All visits for today are complete!</p>
                   <p className="mt-0.5 text-xs text-emerald-800/80">
-                    താഴെയുള്ള ഏതെങ്കിലും shop-ൽ <strong>▲</strong> അമർത്തി വീണ്ടും queue-ലേക്ക് കൊണ്ടുവരാം.
+                    Tap <strong>▲</strong> on any shop below to move it back into today's queue.
                   </p>
                 </div>
               )}
@@ -826,7 +826,7 @@ export default function TodayPage() {
                       Upcoming Shops ({upcoming.length})
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      {canSell ? '▲ മുകളിലേക്ക് · ⏱ Days' : '▲ മുകളിലേക്ക്'}
+                      {canSell ? '▲ Move Up · ⏱ Days' : '▲ Move Up'}
                     </p>
                   </div>
 
@@ -936,7 +936,7 @@ export default function TodayPage() {
       >
         <form onSubmit={saveReminder} className="space-y-4">
           <div>
-            <label className="label">ഓരോ എത്ര ദിവസം കൂടുമ്പോഴും? (Recurring Days)</label>
+            <label className="label">Repeat every how many days? (Recurring Days)</label>
             <div className="mb-2 grid grid-cols-6 gap-1.5">
               {['1', '3', '7', '14', '26', '30'].map((d) => (
                 <button
@@ -963,7 +963,7 @@ export default function TodayPage() {
           </div>
           {String(remDays).trim() !== '1' ? (
             <div>
-              <label className="label">അല്ലെങ്കിൽ പ്രത്യേക തീയതി (Optional Exact Date)</label>
+              <label className="label">Or set a specific date (Optional Exact Date)</label>
               <input
                 type="date"
                 className="input py-2.5 text-base"
@@ -982,7 +982,7 @@ export default function TodayPage() {
             </div>
           ) : (
             <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
-              ദിവസവും (Every day) · പ്രത്യേക date ആവശ്യമില്ല.
+              Daily (Every day) · No specific date needed.
             </p>
           )}
           <button

@@ -415,14 +415,14 @@ export default function MorePage() {
               <p className="text-sm font-bold text-slate-900">Phone Notifications</p>
               <p className="text-xs text-slate-500">
                 {!pushState.supported
-                  ? 'iPhone-ൽ Safari → Share → Add to Home Screen ചെയ്ത ശേഷം enable ചെയ്യാം.'
+                  ? 'On iPhone, open in Safari → Share → Add to Home Screen to enable notifications.'
                   : pushState.permission === 'denied'
-                    ? 'Browser settings-ൽ notifications block ആണ്. Allow ആക്കിയ ശേഷം വീണ്ടും ശ്രമിക്കുക.'
+                    ? 'Notifications are blocked in browser settings. Allow them and try again.'
                     : !pushState.configured
-                      ? 'Server VAPID keys setup pending ആണ്.'
+                      ? 'Server VAPID keys setup is pending.'
                       : pushState.subscribed
-                        ? 'Orders, Delivery, Payment, Low Stock & രാവിലെ 8:30 AM reminders ON ആണ്.'
-                        : 'App close ആയാലും notification bar-ൽ alerts കിട്ടാൻ ON ചെയ്യുക.'}
+                        ? 'Orders, Delivery, Payment, Low Stock & 8:30 AM daily reminders are ON.'
+                        : 'Enable to receive alerts in your notification bar even when the app is closed.'}
               </p>
             </div>
           </div>
@@ -572,7 +572,7 @@ export default function MorePage() {
             <p className="py-4 text-center text-xs text-slate-500">Loading sold items...</p>
           ) : returnEligible.shops.length === 0 ? (
             <p className="rounded-xl bg-amber-50 p-3 text-center text-xs font-semibold text-amber-800">
-              ഇതുവരെ sale / delivery നടന്ന shops ഒന്നുമില്ല.
+              No shops with sales / deliveries yet.
             </p>
           ) : (
             <>
