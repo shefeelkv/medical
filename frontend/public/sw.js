@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vaidyaerp-shell-v7';
+const CACHE_NAME = 'vaidyaerp-shell-v8';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg', '/logo.png', '/notif-icon.png', '/notif-badge.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -17,25 +17,50 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || request.url.includes('/api/')) {
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.pathname.startsWith('/api/') || url.origin !== self.location.origin) {
     return;
   }
-  event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res.ok) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return res;
+
+  // 1. Hashed Vite bundles (/assets/*) are immutable -> 0ms Cache-First
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return res;
+        });
       })
-      .catch(() =>
-        caches.match(request).then((cached) => {
-          if (cached) return cached;
-          if (request.mode === 'navigate') return caches.match('/index.html');
-          return Response.error();
+    );
+    return;
+  }
+
+  // 2. HTML navigation & shell assets -> 0ms Stale-While-Revalidate
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      const networkFetch = fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            if (request.mode === 'navigate') {
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', res.clone()));
+            }
+          }
+          return res;
         })
-      )
+        .catch(() => cached || (request.mode === 'navigate' ? caches.match('/index.html') : Response.error()));
+
+      if (cached) {
+        event.waitUntil(networkFetch.catch(() => {}));
+        return cached;
+      }
+      return networkFetch;
+    })
   );
 });
 
