@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Plus, AlertTriangle, Clock, Search, PackagePlus, Pencil } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
@@ -8,10 +9,12 @@ import { formatCurrency, formatDate, todayISO } from '../lib/format';
 import { Badge, Modal, SkeletonRows } from '../components/UI';
 
 export default function SimpleStockPage() {
+  const [searchParams] = useSearchParams();
   const { hasRole } = useAuth();
   const isAdmin = hasRole('ADMIN');
   const { notify } = useToast();
   const [tab, setTab] = useState('stock'); // stock | batches | purchases | summary
+  const [onlyLow, setOnlyLow] = useState(() => searchParams.get('low') === '1');
   const [dateSummary, setDateSummary] = useState(() => readCache('stock_date_summary'));
   const [sumStart, setSumStart] = useState(() => {
     const d = new Date();
@@ -114,6 +117,7 @@ export default function SimpleStockPage() {
     : batches;
 
   const products = (summary?.products || []).filter((p) => {
+    if (onlyLow && !p.is_low_stock) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
@@ -245,9 +249,20 @@ export default function SimpleStockPage() {
         </div>
         <div className="mt-3 flex flex-wrap gap-2 text-xs">
           {(summary?.low_stock_count ?? 0) > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 font-semibold text-amber-100">
-              <AlertTriangle className="h-3.5 w-3.5" /> {summary.low_stock_count} low stock
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('stock');
+                setOnlyLow((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold transition ${
+                onlyLow
+                  ? 'bg-amber-400 text-brand-950'
+                  : 'bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" /> {summary.low_stock_count} low stock {onlyLow ? '✕' : ''}
+            </button>
           )}
           {(summary?.near_expiry_count ?? 0) > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-rose-400/20 px-2.5 py-0.5 font-semibold text-rose-100">

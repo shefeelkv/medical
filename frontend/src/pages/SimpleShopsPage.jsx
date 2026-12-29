@@ -24,6 +24,7 @@ export default function SimpleShopsPage() {
   const initialShops = useMemo(() => readInitialShops(), []);
   const [shops, setShops] = useState(() => initialShops || []);
   const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState('all'); // all | credit | due
   const [loading, setLoading] = useState(() => initialShops === null);
 
   useEffect(() => {
@@ -58,14 +59,23 @@ export default function SimpleShopsPage() {
 
   const visibleShops = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return shops;
-    return shops.filter(
-      (s) =>
+    return shops.filter((s) => {
+      if (filterMode === 'credit' && !(Number(s.outstanding_balance || 0) > 0)) return false;
+      if (filterMode === 'due' && !s.is_due) return false;
+      if (!q) return true;
+      return (
         (s.name || '').toLowerCase().includes(q) ||
         (s.place || '').toLowerCase().includes(q) ||
         (s.phone || '').toLowerCase().includes(q)
-    );
-  }, [shops, search]);
+      );
+    });
+  }, [shops, search, filterMode]);
+
+  const creditCount = useMemo(
+    () => shops.filter((s) => Number(s.outstanding_balance || 0) > 0).length,
+    [shops]
+  );
+  const dueCount = useMemo(() => shops.filter((s) => s.is_due).length, [shops]);
 
   return (
     <div className="space-y-4">
@@ -79,6 +89,27 @@ export default function SimpleShopsPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+      </div>
+
+      <div className="flex gap-2 overflow-x-auto pb-0.5">
+        {[
+          { id: 'all', label: `All (${shops.length})` },
+          { id: 'credit', label: `Credit (${creditCount})` },
+          { id: 'due', label: `Due (${dueCount})` },
+        ].map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilterMode(f.id)}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+              filterMode === f.id
+                ? 'bg-brand-800 text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-600'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
       {loading ? (

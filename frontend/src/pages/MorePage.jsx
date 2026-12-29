@@ -20,9 +20,11 @@ import {
   ChevronRight,
   Trash2,
   Search,
+  Printer,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { removeCacheKey, saveCache } from '../lib/offlineDb';
+import { printViaBluetoothBle, printViaBrowser58mm } from '../lib/thermalPrint';
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -450,6 +452,50 @@ export default function MorePage() {
             )}
           </div>
         )}
+      </div>
+
+      {/* Mini Bluetooth Printer Test */}
+      <div className="card flex items-center justify-between gap-3 p-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+            <Printer className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-900">Mini Bluetooth Printer (58mm)</p>
+            <p className="text-xs text-slate-500">Test thermal printer connection before going to shops.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={async () => {
+            const sampleBill = {
+              date: todayISO(),
+              shop_name: 'Test Print - MY SYNERGY',
+              delivery_number: 'TEST-01',
+              delivered_items: [
+                { name: 'Neelamari 40gm', qty: 1, unit_type: 'PIECE', unit_price: 50, line_total: 50 },
+              ],
+              delivered_total: 50,
+              old_balance: 0,
+              amount_received: 50,
+              new_balance: 0,
+            };
+            try {
+              if (navigator.bluetooth) {
+                await printViaBluetoothBle(sampleBill);
+                notify('Test print sent via Bluetooth!');
+              } else {
+                printViaBrowser58mm(sampleBill);
+              }
+            } catch (err) {
+              if (String(err?.message || '').toLowerCase().includes('cancel')) return;
+              printViaBrowser58mm(sampleBill);
+            }
+          }}
+          className="btn-secondary shrink-0 px-3.5 py-2 text-xs font-bold"
+        >
+          Test Print
+        </button>
       </div>
 
       <button

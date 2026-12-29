@@ -12,6 +12,7 @@ import {
   Clock,
   RotateCcw,
   X,
+  Search,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../lib/api';
 import { clearCache, readCache, writeCache } from '../lib/swrCache';
@@ -76,6 +77,7 @@ export default function TodayPage() {
   const [queue, setQueue] = useState(() => readQueue());
   const [reorderMode, setReorderMode] = useState(false);
   const [markingId, setMarkingId] = useState(null);
+  const [quickSearch, setQuickSearch] = useState('');
 
   // Quick reminder modal (custom days or exact date)
   const [remShop, setRemShop] = useState(null);
@@ -438,6 +440,77 @@ export default function TodayPage() {
           ) : null}
         </div>
       </div>
+
+      {/* Quick Search Any Shop */}
+      {shops.length > 0 && (
+        <div className="space-y-2">
+          <div className="relative">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+            <input
+              className="input py-2.5 pl-10 pr-9 text-sm"
+              placeholder="Quick search any shop..."
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+            />
+            {quickSearch && (
+              <button
+                type="button"
+                onClick={() => setQuickSearch('')}
+                className="absolute right-2.5 top-2.5 rounded-full p-0.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          {quickSearch.trim() && (
+            <div className="card divide-y divide-slate-100 overflow-hidden">
+              {shops
+                .filter((s) => {
+                  const q = quickSearch.trim().toLowerCase();
+                  return (
+                    (s.name || '').toLowerCase().includes(q) ||
+                    (s.place || '').toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 8)
+                .map((s) => (
+                  <Link
+                    key={s.id}
+                    to={`/shops/${s.id}`}
+                    className="flex items-center justify-between px-4 py-3 hover:bg-slate-50"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-900">{s.name}</p>
+                      <p className="text-xs text-slate-500">{s.place}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-bold ${Number(s.outstanding_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                        {money(Math.abs(Number(s.outstanding_balance || 0)))}
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-slate-400" />
+                    </div>
+                  </Link>
+                ))}
+              {shops.filter((s) => {
+                const q = quickSearch.trim().toLowerCase();
+                return (s.name || '').toLowerCase().includes(q) || (s.place || '').toLowerCase().includes(q);
+              }).length === 0 && (
+                <p className="px-4 py-3 text-center text-xs text-slate-400">No matching shops.</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isAdmin && (stockInfo?.low_stock_count ?? 0) > 0 && (
+        <Link
+          to="/stock?low=1"
+          className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+        >
+          <span>{stockInfo.low_stock_count} product(s) low stock — ഇപ്പോൾ Stock ചേർക്കാൻ ടാപ്പ് ചെയ്യുക</span>
+          <ChevronRight className="h-4 w-4 shrink-0" />
+        </Link>
+      )}
 
       {loading ? (
         <SkeletonRows rows={4} />

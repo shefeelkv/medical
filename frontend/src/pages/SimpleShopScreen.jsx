@@ -888,6 +888,29 @@ export default function SimpleShopScreen() {
             <p className={`text-sm font-bold ${oldBalance > 0 ? 'text-rose-600' : oldBalance < 0 ? 'text-emerald-700' : 'text-slate-700'}`}>
               {money(Math.abs(oldBalance))}
             </p>
+            {oldBalance > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const msg = encodeURIComponent(
+                    `Namaskaram ${shop.name},\n\nMY SYNERGY-ലേക്കുള്ള നിലവിലെ ബാക്കി തുക: *${money(oldBalance)}*.\nദയവായി സൗകര്യപ്രദമായ സമയത്ത് പേയ്‌മെന്റ് ചെയ്യുക. നന്ദി!`
+                  );
+                  const phone = String(shop.phone || '').replace(/\D/g, '');
+                  const waPhone = phone.length === 10 ? `91${phone}` : phone;
+                  const webUrl = waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+                  const isAndroid = /Android/i.test(navigator.userAgent || '');
+                  if (isAndroid) {
+                    const query = waPhone ? `phone=${waPhone}&text=${msg}` : `text=${msg}`;
+                    window.location.href = `intent://send?${query}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+                    return;
+                  }
+                  window.open(webUrl, '_blank', 'noopener,noreferrer');
+                }}
+                className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+              >
+                <MessageCircle className="h-3 w-3" /> Remind
+              </button>
+            )}
           </div>
           {canSell && (
             <button
