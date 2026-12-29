@@ -418,23 +418,43 @@ class ProfitLossView(APIView):
             or Decimal('0.00')
         )
 
-        # Cost of delivered goods
+        # Cost of delivered goods minus cost of returned goods
         di_qs = DeliveryItem.objects.filter(
             delivery__delivery_date__range=[start_d, end_d], delivery__status='COMPLETED'
         )
-        cogs = sum((di.unit_cost_snapshot * di.delivered_base_qty for di in di_qs), Decimal('0.00'))
+        delivered_cogs = sum((di.unit_cost_snapshot * di.delivered_base_qty for di in di_qs), Decimal('0.00'))
 
-        # Damaged stock: inventory DAMAGED transactions + non-restocked returns
+        return_items_qs = SalesReturnItem.objects.filter(
+            sales_return__return_date__range=[start_d, end_d],
+        ).select_related('product', 'batch')
+
+        returned_cogs = Decimal('0.00')
+        non_restocked_cost = Decimal('0.00')
+        for r in return_items_qs:
+            unit_cost = (
+                r.batch.unit_cost
+                if (r.batch_id and r.batch and r.batch.unit_cost is not None)
+                else r.product.purchase_price
+            )
+            item_cost = r.base_quantity * unit_cost
+            returned_cogs += item_cost
+            if not r.restock:
+                non_restocked_cost += item_cost
+
+        cogs = delivered_cogs - returned_cogs
+
+        # Damaged stock: warehouse DAMAGED transactions (in local IST range) + non-restocked returns
+        from datetime import datetime, time as dt_time
+        tz = timezone.get_current_timezone()
+        start_dt = timezone.make_aware(datetime.combine(start_d, dt_time.min), tz)
+        end_dt = timezone.make_aware(datetime.combine(end_d + timedelta(days=1), dt_time.min), tz)
         dmg_txns = InventoryTransaction.objects.filter(
             transaction_type='DAMAGED',
-            created_at__date__range=[start_d, end_d],
+            created_at__gte=start_dt,
+            created_at__lt=end_dt,
         )
         damaged_cost = sum((abs(t.quantity_change) * t.unit_cost for t in dmg_txns), Decimal('0.00'))
-        non_restocked = SalesReturnItem.objects.filter(
-            sales_return__return_date__range=[start_d, end_d],
-            restock=False,
-        ).select_related('product')
-        damaged_cost += sum((r.base_quantity * r.product.purchase_price for r in non_restocked), Decimal('0.00'))
+        damaged_cost += non_restocked_cost
 
         # Expenses breakdown
         exp_qs = Expense.objects.filter(expense_date__range=[start_d, end_d])
