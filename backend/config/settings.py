@@ -176,12 +176,15 @@ SIMPLE_JWT = {
 }
 
 # CORS & CSRF
+CATALOG_WEBSITE_URL = os.getenv('CATALOG_WEBSITE_URL', '').strip().rstrip('/')
 CORS_ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173',
     ).split(',') if o.strip()
 ]
+if CATALOG_WEBSITE_URL and CATALOG_WEBSITE_URL not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(CATALOG_WEBSITE_URL)
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r'^https://.*\.vercel\.app$',
 ]

@@ -34,7 +34,9 @@ class ProductSerializer(serializers.ModelSerializer):
             'id', 'name', 'sku', 'category', 'category_name', 'description',
             'default_selling_price', 'purchase_price', 'base_unit',
             'box_conversion_qty', 'min_stock_level', 'batch_tracking',
-            'expiry_tracking', 'hsn_code', 'gst_rate', 'is_active',
+            'expiry_tracking', 'hsn_code', 'gst_rate',
+            'show_in_catalog', 'catalog_description', 'catalog_image_url',
+            'is_active',
             'available_stock', 'owned_stock', 'consignment_stock', 'is_low_stock',
             'created_at', 'updated_at',
         ]
@@ -201,6 +203,36 @@ class ProductViewSet(viewsets.ModelViewSet):
                 'shop_prices': price_map,
             }
         )
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny], url_path='public-catalog')
+    def public_catalog(self, request):
+        """Read-only public catalog hook for future website integration (no cost/shop/ledger data)."""
+        qs = (
+            Product.objects.filter(is_active=True, show_in_catalog=True)
+            .select_related('category')
+            .annotate(avail=Coalesce(Sum('stock_batches__quantity_available'), 0))
+            .order_by('name')
+        )
+        categories = list(
+            Category.objects.filter(is_active=True).values('id', 'name').order_by('name')
+        )
+        items = [
+            {
+                'id': p.id,
+                'name': p.name,
+                'sku': p.sku,
+                'category_id': p.category_id,
+                'category_name': p.category.name if p.category else '',
+                'description': p.catalog_description or p.description,
+                'image_url': p.catalog_image_url,
+                'selling_price': float(p.default_selling_price),
+                'base_unit': p.base_unit,
+                'box_conversion_qty': p.box_conversion_qty,
+                'in_stock': int(p.avail or 0) > 0,
+            }
+            for p in qs
+        ]
+        return Response({'categories': categories, 'products': items})
 
 
 class ShopProductPriceViewSet(viewsets.ModelViewSet):

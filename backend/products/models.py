@@ -49,6 +49,10 @@ class Product(models.Model):
     # GST-ready fields (inactive until GST_ENABLED=True)
     hsn_code = models.CharField(max_length=20, blank=True)
     gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
+    # Future public catalog website hooks
+    show_in_catalog = models.BooleanField(default=True, db_index=True)
+    catalog_description = models.TextField(blank=True)
+    catalog_image_url = models.URLField(max_length=500, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
