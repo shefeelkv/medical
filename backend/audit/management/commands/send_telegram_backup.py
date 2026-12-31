@@ -44,7 +44,7 @@ def _tg_send_document(token: str, chat_id: str, filename: str, file_bytes: bytes
         (
             f'--{boundary}\r\n'
             f'Content-Disposition: form-data; name="document"; filename="{filename}"\r\n'
-            f'Content-Type: application/gzip\r\n\r\n'
+            f'Content-Type: application/json\r\n\r\n'
         ).encode('utf-8')
     )
     parts.append(file_bytes)
@@ -135,7 +135,7 @@ class Command(BaseCommand):
             'parse_mode': 'Markdown',
         })
 
-        # Create compressed JSON backup of all business & account data
+        # Create UTF-8 JSON backup of all business & account data (opens cleanly on mobile)
         json_buf = io.StringIO()
         call_command(
             'dumpdata',
@@ -143,16 +143,13 @@ class Command(BaseCommand):
             indent=2,
             stdout=json_buf,
         )
-        gz_buf = io.BytesIO()
-        with gzip.GzipFile(fileobj=gz_buf, mode='wb') as gz:
-            gz.write(json_buf.getvalue().encode('utf-8'))
-
-        filename = f"mysynergy_backup_{today.isoformat()}.json.gz"
+        json_bytes = json_buf.getvalue().encode('utf-8')
+        filename = f"mysynergy_backup_{today.isoformat()}.json"
         _tg_send_document(
             token,
             chat_id,
             filename,
-            gz_buf.getvalue(),
+            json_bytes,
             caption=f"MY SYNERGY Full DB Backup ({today.isoformat()})",
         )
-        self.stdout.write(self.style.SUCCESS(f'Telegram backup sent ({filename}, {len(gz_buf.getvalue())} bytes).'))
+        self.stdout.write(self.style.SUCCESS(f'Telegram backup sent ({filename}, {len(json_bytes)} bytes).'))
